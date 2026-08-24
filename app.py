@@ -222,6 +222,7 @@ def init_session_state():
         "master_uploaded": False,
         "recipe_uploaded": False,
         "show_help": False
+        "reset_counter": 0 
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -1214,12 +1215,13 @@ def main_page():
     """, unsafe_allow_html=True)
     col1, col2 = st.columns(2)
     with col1:
-        master_file = st.file_uploader("母表（包含物料信息）", type=["xlsx", "xls"], key="master_upload")
+        reset_suffix = st.session_state.get("reset_counter", 0)
+        master_file = st.file_uploader("母表（包含物料信息）", type=["xlsx", "xls"], key=f"master_upload_{reset_suffix}")
         if master_file:
             st.session_state.master_uploaded = True
         master_pwd = st.text_input("母表密码（如有）", type="password", placeholder="无密码可不填", key="master_pwd")
     with col2:
-        recipe_file = st.file_uploader("配方表（原料代码+配比）", type=["xlsx", "xls"], key="recipe_upload")
+        recipe_file = st.file_uploader("配方表（原料代码+配比）", type=["xlsx", "xls"], key=f"recipe_upload_{reset_suffix}")
         if recipe_file:
             st.session_state.recipe_uploaded = True
         recipe_pwd = st.text_input("配方表密码（如有）", type="password", placeholder="无密码可不填", key="recipe_pwd")
@@ -1288,12 +1290,13 @@ def main_page():
             st.session_state.extraction_success = False
             st.session_state.show_help = False
     
-            # 删除受保护的键（让 Streamlit 重新创建）
-            st.session_state.pop('master_upload', None)
-            st.session_state.pop('recipe_upload', None)
-            st.session_state.pop('title_text', None)
-            st.session_state.pop('master_pwd', None)
-            st.session_state.pop('recipe_pwd', None)
+            # 重置计数器（使文件上传组件的 key 变化，强制重新创建）
+            st.session_state.reset_counter = st.session_state.get("reset_counter", 0) + 1
+    
+            # 清空文本输入框的 session 键
+            for key in ['title_text', 'master_pwd', 'recipe_pwd']:
+                if key in st.session_state:
+                    del st.session_state[key]
     
             st.success("✅ 已重置所有状态，文件、密码、标题均已清空")
             st.rerun()
