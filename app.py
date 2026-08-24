@@ -221,7 +221,7 @@ def init_session_state():
         "extraction_success": False,
         "master_uploaded": False,
         "recipe_uploaded": False,
-        "show_help": False
+        "show_help": False,
         "reset_counter": 0 
     }
     for key, value in defaults.items():
