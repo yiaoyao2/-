@@ -24,7 +24,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-APP_VERSION = "v2.3"
+APP_VERSION = "v2.3.1"
 
 # ============================================================
 # 2. 元素周期表主题（燕麦米 + 炭墨黑 + 森林墨绿）
@@ -37,11 +37,11 @@ def load_css():
         color: #2A2A27;
         font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     }
-    .stApp p, .stApp span, .stApp li, .stApp label, .stApp caption {
-        color: #2A2A27;
-    }
-    section.main > div { max-width: 1080px; margin: 0 auto; }
-    section.main { padding-top: 1.2rem; }
+    .stApp p, .stApp span, .stApp li, .stApp label { color: #2A2A27; }
+    .stApp caption, .stMarkdown caption { color: #6F6146 !important; }
+    .stApp small { color: #6F6146; }
+    div[data-testid="stMainBlockContainer"] { max-width: 1080px !important; margin: 0 auto !important; }
+    section[data-testid="stMain"] { padding-top: 1.2rem; }
 
     /* ---------- 背景层：周期表水印 / 浮动元素块 ---------- */
     .pgrid {
@@ -51,6 +51,8 @@ def load_css():
     .pcell { width: 74px; height: 74px; border: 1px solid #D9D2C3; border-radius: 6px; opacity: .05; color: #191916; padding: 5px 6px; font-size: 11px; }
     .pcell b { display: block; font-size: 19px; font-family: Georgia, "Songti SC", serif; margin-top: 4px; }
     .tiles { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+    .tile.tl { left: calc(50% - 724px) !important; }
+    .tile.tr { left: calc(50% + 658px) !important; }
     .tile {
         position: absolute; width: 66px; height: 66px; pointer-events: auto; cursor: default;
         background: rgba(255,252,244,.78); border: 1px solid #D9D2C3; border-radius: 8px;
@@ -70,30 +72,34 @@ def load_css():
     .tile .tip::before { content: ""; position: absolute; top: -4px; left: 50%; transform: translateX(-50%) rotate(45deg); width: 8px; height: 8px; background: #191916; }
     .tile:hover .tip { opacity: 1; transform: translateX(-50%) translateY(0); }
     @keyframes float { from { translate: 0 0; } to { translate: 0 -14px; } }
-    @media (max-width: 1280px) { .tiles { display: none; } }
+    @media (max-width: 1480px) { .tiles { display: none; } }
 
     /* ---------- 登录页 ---------- */
     .brand-panel {
-        background: #191916; color: #F1EBDD; border-radius: 12px;
-        padding: 46px 40px 34px; position: relative; overflow: hidden; min-height: 520px;
+        background: #191916; color: #F1EBDD; border-radius: 14px 0 0 14px;
+        padding: 46px 40px 34px; position: relative; overflow: hidden; min-height: 560px;
     }
-    .brand-panel .logo {
-        display: inline-flex; align-items: center; justify-content: center;
-        width: 44px; height: 44px; background: #155C3B; color: #F1EBDD;
-        border-radius: 10px; font-size: 20px; font-weight: 700; margin-bottom: 20px;
+    [data-testid="stHorizontalBlock"]:has(.brand-panel) { gap: 0 !important; }
+    [data-testid="stHorizontalBlock"]:has(.brand-panel) > div { padding: 0 !important; }
+    [data-testid="stHorizontalBlock"]:has(.brand-panel) > div:last-child {
+        background: #FFFDF6; border: 1px solid #D9D2C3; border-left: none;
+        border-radius: 0 14px 14px 0; min-height: 560px; padding: 0 36px !important;
+        display: flex; flex-direction: column; justify-content: center;
     }
-    .brand-panel h1 { font-size: 27px; letter-spacing: 2px; font-weight: 600; line-height: 1.4; margin: 0 0 12px; font-family: "Songti SC", "SimSun", serif; color: #F1EBDD; }
-    .brand-panel p.desc { font-size: 13px; color: #B5AF9F; line-height: 1.9; margin: 0 0 20px; }
+    .brand-panel h1 { font-size: 27px; letter-spacing: 2px; font-weight: 600; line-height: 1.4; margin: 0 0 12px; font-family: "Songti SC", "SimSun", serif; color: #F1EBDD !important; }
+    .brand-panel p, .brand-panel span, .brand-panel li { color: #F1EBDD !important; }
+    .brand-panel p.desc { font-size: 13px; color: #B5AF9F !important; line-height: 1.9; margin: 0 0 20px; }
     .brand-panel .feat { list-style: none; font-size: 12.5px; color: #E9E2D0; margin: 0 0 22px; padding: 0; }
+    .brand-panel .feat li { color: #E9E2D0 !important; }
     .brand-panel .feat li { padding: 6px 0; display: flex; align-items: center; gap: 10px; }
     .brand-panel .feat li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #155C3B; flex-shrink: 0; }
     .elem-row { display: flex; gap: 10px; }
     .elem { width: 62px; height: 62px; border: 1px solid rgba(241,235,221,.25); border-radius: 8px; padding: 6px 8px; transition: all .3s; }
-    .elem .n { font-size: 10px; color: #8A8578; }
-    .elem .s { font-size: 20px; font-family: Georgia, "Songti SC", serif; color: #F1EBDD; }
+    .elem .n { font-size: 10px; color: #9A9484 !important; }
+    .elem .s { font-size: 20px; font-family: Georgia, "Songti SC", serif; color: #F1EBDD !important; }
     .elem:hover { border-color: #2E7D52; background: rgba(21,92,59,.18); transform: translateY(-4px); }
     .bp-art { position: absolute; right: 16px; bottom: 14px; width: 190px; opacity: .5; color: #F1EBDD; }
-    .privacy { text-align: center; font-size: 11px; color: #B5AF9F; margin-top: 18px; line-height: 1.8; }
+    .privacy { text-align: center; font-size: 11.5px; color: #6F6146 !important; margin-top: 18px; line-height: 1.8; }
 
     .stTabs [data-baseweb="tab"] { font-size: 14.5px; color: #8A8578; }
     .stTabs [aria-selected="true"] { color: #191916 !important; font-weight: 600; }
@@ -125,10 +131,11 @@ def load_css():
 
     /* ---------- 按钮 ---------- */
     .stButton > button {
-        background: #155C3B; color: #F7F2E7; border: none; border-radius: 9px;
+        background: #155C3B !important; color: #F7F2E7 !important; border: none; border-radius: 9px;
         letter-spacing: 4px; position: relative; overflow: hidden;
         transition: background .25s;
     }
+    .stButton > button p, .stButton > button span { color: #F7F2E7 !important; }
     .stButton > button:hover { background: #1B7048; color: #ffffff; }
     .stButton > button::after {
         content: ""; position: absolute; top: 0; left: -80%; width: 50%; height: 100%;
@@ -136,26 +143,28 @@ def load_css():
         animation: shine 3.2s ease-in-out infinite;
     }
     .stButton > button[kind="secondary"] {
-        background: #FFFDF6; color: #2A2A27; border: 1px solid #D9D2C3;
+        background: #FFFDF6 !important; color: #2A2A27 !important; border: 1px solid #D9D2C3;
     }
+    .stButton > button[kind="secondary"] p, .stButton > button[kind="secondary"] span { color: #2A2A27 !important; }
     .stButton > button[kind="secondary"]:hover { border-color: #155C3B; color: #155C3B; }
     .stButton > button[kind="secondary"]::after { display: none; }
     @keyframes shine { 0%, 55% { left: -80%; } 100% { left: 130%; } }
 
     /* ---------- 工作台 ---------- */
+    .wb-head-card { background: #F7F2E7; border: 1px solid #D9D2C3; border-radius: 12px; overflow: hidden; margin-bottom: 14px; }
     .work-head {
         display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
         padding: 18px 26px 14px; border-bottom: 1px solid #D9D2C3;
-        background: #F7F2E7; border-radius: 12px 12px 0 0;
+        background: transparent;
     }
     .wh-left { display: flex; gap: 12px; align-items: center; }
     .wh-mark { width: 40px; height: 40px; background: #155C3B; border-radius: 10px; color: #F1EBDD; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
-    .wh-left h2 { font-size: 17px; color: #191916; font-family: "Songti SC", "SimSun", serif; margin: 0; }
-    .wh-left small { display: block; font-size: 11px; color: #8A8578; margin-top: 2px; }
+    .wh-left h2 { font-size: 17px; color: #191916 !important; font-family: "Songti SC", "SimSun", serif; margin: 0; }
+    .wh-left small { display: block; font-size: 11px; color: #6F6146; margin-top: 2px; }
     .wh-right { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: #2A2A27; }
     .tag-mint { background: #E2EFE5; color: #155C3B; padding: 4px 13px; border-radius: 20px; font-size: 12px; }
 
-    .steps { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; padding: 26px 26px 10px; background: #F7F2E7; }
+    .steps { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; padding: 20px 26px 18px; background: transparent; }
     .stp { display: flex; align-items: center; }
     .stp .dot {
         width: 34px; height: 34px; border-radius: 50%; border: 2px solid #D9D2C3;
@@ -177,30 +186,30 @@ def load_css():
     }
     .module:hover { box-shadow: 0 8px 26px rgba(80,70,40,.10); border-color: #C8BFA8; }
     .mod-head { display: flex; align-items: baseline; gap: 12px; padding: 15px 22px 4px; }
-    .mod-no { font-size: 12px; color: #B5AF9F; font-family: Georgia, serif; letter-spacing: 1px; }
-    .mod-head b { font-size: 15px; color: #191916; }
-    .mod-head small { font-size: 11.5px; color: #8A8578; }
+    .mod-no { font-size: 12px; color: #8A8578; font-family: Georgia, serif; letter-spacing: 1px; }
+    .mod-head b { font-size: 15px; color: #191916 !important; }
+    .mod-head small { font-size: 11.5px; color: #6F6146; }
     .mod-pad { padding: 12px 22px 18px; }
     .drop-icon { width: 38px; height: 38px; margin: 2px auto 4px; color: #8A8578; transition: color .3s; }
     .module:hover .drop-icon { color: #155C3B; }
-    .drop-hint { text-align: center; font-size: 11.5px; color: #8A8578; line-height: 1.7; margin-top: 2px; }
+    .drop-hint { text-align: center; font-size: 11.5px; color: #7A7261; line-height: 1.7; margin-top: 2px; }
 
     .result-ok { border-color: #155C3B; }
-    .muted { font-size: 11px; color: #B5AF9F; text-align: center; line-height: 1.9; margin-top: 10px; }
+    .muted { font-size: 11px; color: #6F6146; text-align: center; line-height: 1.9; margin-top: 10px; }
     div[data-testid="stDataFrame"] { border: 1px solid #D9D2C3; border-radius: 10px; }
     </style>
     """, unsafe_allow_html=True)
 
 ELEMENT_TILES = [
-    {"s": "H",  "n": 1,  "zh": "氢", "use": "水（H₂O）基础溶剂",       "x": "3%",  "y": "14%", "t": 7},
-    {"s": "C",  "n": 6,  "zh": "碳", "use": "有机成分骨架 · 活性物载体", "x": "91%", "y": "10%", "t": 9},
-    {"s": "O",  "n": 8,  "zh": "氧", "use": "氢氧化物 · 氧化还原体系",  "x": "5%",  "y": "58%", "t": 8},
-    {"s": "Si", "n": 14, "zh": "硅", "use": "硅氧烷 · 顺滑成膜剂",      "x": "93%", "y": "46%", "t": 10},
-    {"s": "P",  "n": 15, "zh": "磷", "use": "磷脂 · 屏障修护",          "x": "7%",  "y": "84%", "t": 8.5},
-    {"s": "Ti", "n": 22, "zh": "钛", "use": "二氧化钛 · 物理防晒剂",    "x": "90%", "y": "78%", "t": 7.5},
-    {"s": "Fe", "n": 26, "zh": "铁", "use": "氧化铁 · 矿物着色",        "x": "94%", "y": "26%", "t": 11},
-    {"s": "Zn", "n": 30, "zh": "锌", "use": "氧化锌 · 防晒控油",         "x": "2%",  "y": "34%", "t": 9.5},
-    {"s": "Au", "n": 79, "zh": "金", "use": "金箔 · 悦色提亮",          "x": "4%",  "y": "68%", "t": 10.5},
+    {"s": "H",  "n": 1,  "zh": "氢", "use": "水（H₂O）基础溶剂",       "side": "l", "y": "12%", "t": 7},
+    {"s": "C",  "n": 6,  "zh": "碳", "use": "有机成分骨架 · 活性物载体", "side": "r", "y": "8%",  "t": 9},
+    {"s": "O",  "n": 8,  "zh": "氧", "use": "氢氧化物 · 氧化还原体系",  "side": "l", "y": "58%", "t": 8},
+    {"s": "Si", "n": 14, "zh": "硅", "use": "硅氧烷 · 顺滑成膜剂",      "side": "r", "y": "44%", "t": 10},
+    {"s": "P",  "n": 15, "zh": "磷", "use": "磷脂 · 屏障修护",          "side": "l", "y": "86%", "t": 8.5},
+    {"s": "Ti", "n": 22, "zh": "钛", "use": "二氧化钛 · 物理防晒剂",    "side": "r", "y": "78%", "t": 7.5},
+    {"s": "Fe", "n": 26, "zh": "铁", "use": "氧化铁 · 矿物着色",        "side": "r", "y": "26%", "t": 11},
+    {"s": "Zn", "n": 30, "zh": "锌", "use": "氧化锌 · 防晒控油",         "side": "l", "y": "32%", "t": 9.5},
+    {"s": "Au", "n": 79, "zh": "金", "use": "金箔 · 悦色提亮",          "side": "l", "y": "70%", "t": 10.5},
 ]
 
 GRID_SYMBOLS = ["H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P",
@@ -215,7 +224,7 @@ def render_background():
         cells.append(f'<div class="pcell"><span>{idx + 1}</span><b>{sym}</b></div>')
         idx += 7
     tiles = "".join(
-        f'<div class="tile" style="left:{e["x"]};top:{e["y"]};animation-duration:{e["t"]}s">'
+        f'<div class="tile {"tl" if e["side"] == "l" else "tr"}" style="top:{e["y"]};animation-duration:{e["t"]}s">'
         f'<div class="n">{e["n"]}</div><div class="s">{e["s"]}</div><div class="z">{e["zh"]}</div>'
         f'<div class="tip"><b>{e["s"]} · {e["zh"]}</b><br>{e["use"]}</div></div>'
         for e in ELEMENT_TILES
@@ -277,7 +286,7 @@ def render_molecule_canvas():
     """, height=0)
 
 def render_steps(stage):
-    """三步进度条：stage 0/1/2 = 上传/设置/提取 激活；3 = 全部完成。"""
+    """三步进度条：返回 HTML 字符串，供头部卡片一并渲染。stage 0/1/2 = 上传/设置/提取 激活；3 = 全部完成。"""
     names = ["上传文件", "设置参数", "执行提取"]
     html = ['<div class="steps">']
     for i, name in enumerate(names):
@@ -291,7 +300,7 @@ def render_steps(stage):
         else:
             html.append(f'<div class="dot">{i + 1}</div><div class="lb">{name}</div></div>')
     html.append("</div>")
-    st.markdown("".join(html), unsafe_allow_html=True)
+    return "".join(html)
 
 def render_brand_panel():
     st.markdown("""
@@ -995,7 +1004,7 @@ def auth_page():
     render_background()
     render_molecule_canvas()
 
-    col_brand, col_form = st.columns([1.15, 1], gap="large")
+    col_brand, col_form = st.columns([1.15, 1], gap="small")
     with col_brand:
         render_brand_panel()
     with col_form:
@@ -1061,30 +1070,33 @@ def main_page():
         remaining = user[3]
         is_permanent = user[4]
 
-    # ---- 顶部状态栏 ----
+    files_in = st.session_state.get("master_uploaded", False) and st.session_state.get("recipe_uploaded", False)
+    archived = st.session_state.get("extraction_success", False)
+    steps_html = render_steps(3 if archived else (2 if files_in else 0))
+
+    # ---- 顶部状态栏 + 三步进度条（合并为一张卡）----
     st.markdown(
         f"""
-        <div class="work-head">
-            <div class="wh-left">
-                <div class="wh-mark">配</div>
-                <div>
-                    <h2>备案配方表输出系统</h2>
-                    <small>配方表 → 备案标准表 · 卷宗编号 {st.session_state.archive_no}</small>
+        <div class="wb-head-card">
+            <div class="work-head">
+                <div class="wh-left">
+                    <div class="wh-mark">配</div>
+                    <div>
+                        <h2>备案配方表输出系统</h2>
+                        <small>配方表 → 备案标准表 · 卷宗编号 {st.session_state.archive_no}</small>
+                    </div>
+                </div>
+                <div class="wh-right">
+                    <span>经办人：{st.session_state.user}</span>
+                    <span class="tag-mint">剩余 {remaining} / 3 次</span>
+                    <span style="color:#6F6146;">{datetime.now().strftime('%Y年%m月%d日')}</span>
                 </div>
             </div>
-            <div class="wh-right">
-                <span>经办人：{st.session_state.user}</span>
-                <span class="tag-mint">剩余 {remaining} / 3 次</span>
-                <span style="color:#8A8578;">{datetime.now().strftime('%Y年%m月%d日')}</span>
-            </div>
+            {steps_html}
         </div>
         """,
         unsafe_allow_html=True,
     )
-
-    files_in = st.session_state.get("master_uploaded", False) and st.session_state.get("recipe_uploaded", False)
-    archived = st.session_state.get("extraction_success", False)
-    render_steps(3 if archived else (2 if files_in else 0))
 
     col_a, col_b, col_c = st.columns([1, 1, 5])
     with col_a:
