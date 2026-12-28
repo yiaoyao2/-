@@ -1,4 +1,4 @@
-import streamlit as st
+﻿import streamlit as st
 import pandas as pd
 import sqlite3
 import hashlib
@@ -24,7 +24,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-APP_VERSION = "v2.3.1"
+APP_VERSION = "v2.3.2"
 
 # ============================================================
 # 2. 元素周期表主题（燕麦米 + 炭墨黑 + 森林墨绿）
@@ -185,7 +185,16 @@ def load_css():
         margin: 18px 0; overflow: hidden; transition: box-shadow .3s, border-color .3s;
     }
     .module:hover { box-shadow: 0 8px 26px rgba(80,70,40,.10); border-color: #C8BFA8; }
-    .mod-head { display: flex; align-items: baseline; gap: 12px; padding: 15px 22px 4px; }
+
+    /* Streamlit 原生带边框容器：唯一能真正把控件包进卡片的方式 */
+    [class*="st-key-mod_"] {
+        background: #FFFDF6; border: 1px solid #D9D2C3 !important; border-radius: 12px !important;
+        padding: 14px 20px 10px !important; transition: box-shadow .3s, border-color .3s;
+    }
+    [class*="st-key-mod_"]:hover { box-shadow: 0 8px 26px rgba(80,70,40,.10); border-color: #C8BFA8 !important; }
+
+    .mod-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 12px; padding: 0 0 8px; }
+    .module > .mod-head { padding: 15px 22px 4px; }
     .mod-no { font-size: 12px; color: #8A8578; font-family: Georgia, serif; letter-spacing: 1px; }
     .mod-head b { font-size: 15px; color: #191916 !important; }
     .mod-head small { font-size: 11.5px; color: #6F6146; }
@@ -286,19 +295,21 @@ def render_molecule_canvas():
     """, height=0)
 
 def render_steps(stage):
-    """三步进度条：返回 HTML 字符串，供头部卡片一并渲染。stage 0/1/2 = 上传/设置/提取 激活；3 = 全部完成。"""
+    """三步进度条：返回 HTML 字符串，供头部卡片一并渲染。
+    stage 0 = 停在「上传文件」；2 = 文件已就绪、进入执行；3 = 全部完成。"""
     names = ["上传文件", "设置参数", "执行提取"]
     html = ['<div class="steps">']
     for i, name in enumerate(names):
-        if i > 0:
-            done_cls = "done" if stage > i else ""
-            html.append(f'<div class="stp {done_cls}"><div class="ln"></div>')
+        cls = "stp"
         if stage == i:
-            html.append(f'<div class="dot">{i + 1}</div><div class="lb">{name}</div></div>')
+            cls += " on"
         elif stage > i:
-            html.append(f'<div class="dot">✓</div><div class="lb">{name}</div></div>')
-        else:
-            html.append(f'<div class="dot">{i + 1}</div><div class="lb">{name}</div></div>')
+            cls += " done"
+        html.append(f'<div class="{cls}">')
+        if i > 0:
+            html.append('<div class="ln"></div>')
+        mark = "✓" if stage > i else str(i + 1)
+        html.append(f'<div class="dot">{mark}</div><div class="lb">{name}</div></div>')
     html.append("</div>")
     return "".join(html)
 
@@ -1098,12 +1109,12 @@ def main_page():
         unsafe_allow_html=True,
     )
 
-    col_a, col_b, col_c = st.columns([1, 1, 5])
-    with col_a:
-        if st.button("使用码", key="master_btn"):
-            st.session_state.show_master_input = not st.session_state.show_master_input
+    col_a, col_b, col_c = st.columns([5, 1, 1])
     with col_b:
-        if st.button("退 出", key="logout_btn"):
+        if st.button("使用码", key="master_btn", use_container_width=True):
+            st.session_state.show_master_input = not st.session_state.show_master_input
+    with col_c:
+        if st.button("退 出", key="logout_btn", use_container_width=True):
             if is_guest:
                 st.session_state.user = None
             else:
@@ -1111,7 +1122,7 @@ def main_page():
                 st.session_state.guest_remaining = 3
             st.query_params.clear()
             st.rerun()
-    with col_c:
+    with col_a:
         st.write("")
 
     if st.session_state.get("show_master_input", False):
@@ -1131,121 +1142,124 @@ def main_page():
     reset_suffix = st.session_state.get("reset_counter", 0)
 
     # ---- 模块 01 · 上传文件 ----
-    st.markdown(
-        '<div class="module"><div class="mod-head"><span class="mod-no">01</span><b>上传文件</b>'
-        '<small>母表 + 配方表，支持 xlsx / xls，可设打开密码</small></div><div class="mod-pad">',
-        unsafe_allow_html=True,
-    )
-    col1, col2 = st.columns(2)
-    with col1:
-        render_drop_open(ICON_JAR, "母表（物料信息表）<br>需含「编码 / 编号」列 · 支持多工作表")
-        master_file = st.file_uploader("母表", type=["xlsx", "xls"], key=f"master_upload_{reset_suffix}",
-                                       label_visibility="collapsed")
-        if master_file:
-            st.session_state.master_uploaded = True
-    with col2:
-        render_drop_open(ICON_DROPPER, "配方表（原料代码 + 配比）<br>相同代码配比自动合并")
-        recipe_file = st.file_uploader("配方表", type=["xlsx", "xls"], key=f"recipe_upload_{reset_suffix}",
-                                       label_visibility="collapsed")
-        if recipe_file:
-            st.session_state.recipe_uploaded = True
-    colp1, colp2 = st.columns(2)
-    with colp1:
-        master_pwd = st.text_input("母表打开密码（如无则留空）", type="password", key="master_pwd")
-    with colp2:
-        recipe_pwd = st.text_input("配方表打开密码（如无则留空）", type="password", key="recipe_pwd")
-    st.markdown("</div></div>", unsafe_allow_html=True)
+    with st.container(border=True, key="mod_upload"):
+        st.markdown(
+            '<div class="mod-head"><span class="mod-no">01</span><b>上传文件</b>'
+            '<small>母表 + 配方表，支持 xlsx / xls，可设打开密码</small></div>',
+            unsafe_allow_html=True,
+        )
+        col1, col2 = st.columns(2)
+        with col1:
+            render_drop_open(ICON_JAR, "母表（物料信息表）<br>需含「编码 / 编号」列 · 支持多工作表")
+            master_file = st.file_uploader("母表", type=["xlsx", "xls"], key=f"master_upload_{reset_suffix}",
+                                           label_visibility="collapsed")
+            # 上传 / 移除后立刻重跑，让顶部进度条同步，不留一轮滞后
+            if bool(master_file) != bool(st.session_state.master_uploaded):
+                st.session_state.master_uploaded = bool(master_file)
+                st.rerun()
+        with col2:
+            render_drop_open(ICON_DROPPER, "配方表（原料代码 + 配比）<br>相同代码配比自动合并")
+            recipe_file = st.file_uploader("配方表", type=["xlsx", "xls"], key=f"recipe_upload_{reset_suffix}",
+                                           label_visibility="collapsed")
+            if bool(recipe_file) != bool(st.session_state.recipe_uploaded):
+                st.session_state.recipe_uploaded = bool(recipe_file)
+                st.rerun()
+        colp1, colp2 = st.columns(2)
+        with colp1:
+            master_pwd = st.text_input("母表打开密码（如无则留空）", type="password", key="master_pwd")
+        with colp2:
+            recipe_pwd = st.text_input("配方表打开密码（如无则留空）", type="password", key="recipe_pwd")
 
     # ---- 模块 02 · 设置参数 ----
-    st.markdown(
-        '<div class="module"><div class="mod-head"><span class="mod-no">02</span><b>设置参数</b>'
-        '<small>标题将成为导出文件名</small></div><div class="mod-pad">',
-        unsafe_allow_html=True,
-    )
-    colA, colB = st.columns(2)
-    with colA:
-        title_text = st.text_input("表格标题（将作为文件名）", placeholder="例如：如微胶原抗皱面霜配方", key="title_text")
-    with colB:
-        new_material_option = st.radio("是否存在新原料？", ["否", "是"], horizontal=True)
-        new_material_codes = None
-        if new_material_option == "是":
-            codes = st.text_input("输入新原料代码（逗号分隔）", placeholder="例如：YG001,YG002")
-            if codes:
-                new_material_codes = [c.strip().upper() for c in codes.split(",") if c.strip()]
-    st.markdown("</div></div>", unsafe_allow_html=True)
+    with st.container(border=True, key="mod_params"):
+        st.markdown(
+            '<div class="mod-head"><span class="mod-no">02</span><b>设置参数</b>'
+            '<small>标题将成为导出文件名</small></div>',
+            unsafe_allow_html=True,
+        )
+        colA, colB = st.columns(2)
+        with colA:
+            title_text = st.text_input("表格标题（将作为文件名）", placeholder="例如：如微胶原抗皱面霜配方", key="title_text")
+        with colB:
+            new_material_option = st.radio("是否存在新原料？", ["否", "是"], horizontal=True)
+            new_material_codes = None
+            if new_material_option == "是":
+                codes = st.text_input("输入新原料代码（逗号分隔）", placeholder="例如：YG001,YG002")
+                if codes:
+                    new_material_codes = [c.strip().upper() for c in codes.split(",") if c.strip()]
 
     # ---- 模块 03 · 执行提取 ----
-    st.markdown(
-        '<div class="module"><div class="mod-head"><span class="mod-no">03</span><b>执行提取</b>'
-        '<small>处理在内存中完成，结束即释放</small></div><div class="mod-pad">',
-        unsafe_allow_html=True,
-    )
-    colX, colY, colZ = st.columns([3, 1, 1])
-    with colX:
-        if st.button("开 始 提 取", type="primary", use_container_width=True):
-            if not master_file or not recipe_file:
-                st.error("请先上传母表与配方表")
-            else:
-                with st.spinner("正在处理，请稍候…"):
-                    success, result = run_extraction(
-                        master_file, recipe_file, title_text,
-                        new_material_codes, master_pwd, recipe_pwd,
-                    )
-                if success:
-                    if is_guest:
-                        st.session_state.guest_remaining -= 1
-                        if is_permanent:
-                            st.session_state.guest_remaining += 1
-                    elif not is_permanent:
-                        deduct_use(st.session_state.user)
-                    st.session_state.extraction_result = result
-                    st.session_state.result_title = title_text
-                    st.session_state.extraction_success = True
-                    st.rerun()
+    with st.container(border=True, key="mod_exec"):
+        st.markdown(
+            '<div class="mod-head"><span class="mod-no">03</span><b>执行提取</b>'
+            '<small>处理在内存中完成，结束即释放</small></div>',
+            unsafe_allow_html=True,
+        )
+        colX, colY, colZ = st.columns([3, 1, 1])
+        with colX:
+            if st.button("开 始 提 取", type="primary", use_container_width=True):
+                if not master_file or not recipe_file:
+                    st.error("请先上传母表与配方表")
                 else:
-                    st.error(result)
-    with colY:
-        if st.button("使用说明", use_container_width=True):
-            st.session_state.show_help = not st.session_state.get("show_help", False)
-    with colZ:
-        if st.button("重 置", use_container_width=True):
-            st.session_state.master_uploaded = False
-            st.session_state.recipe_uploaded = False
-            st.session_state.extraction_success = False
-            st.session_state.extraction_result = None
-            st.session_state.result_title = ""
-            st.session_state.show_help = False
-            st.session_state.reset_counter = st.session_state.get("reset_counter", 0) + 1
-            for key in ["title_text", "master_pwd", "recipe_pwd"]:
-                if key in st.session_state:
-                    del st.session_state[key]
-            st.success("已重置：文件、密码、标题均已清空")
-            st.rerun()
-    st.markdown("</div></div>", unsafe_allow_html=True)
+                    with st.spinner("正在处理，请稍候…"):
+                        success, result = run_extraction(
+                            master_file, recipe_file, title_text,
+                            new_material_codes, master_pwd, recipe_pwd,
+                        )
+                    if success:
+                        if is_guest:
+                            st.session_state.guest_remaining -= 1
+                            if is_permanent:
+                                st.session_state.guest_remaining += 1
+                        elif not is_permanent:
+                            deduct_use(st.session_state.user)
+                        st.session_state.extraction_result = result
+                        st.session_state.result_title = title_text
+                        st.session_state.extraction_success = True
+                        st.rerun()
+                    else:
+                        st.error(result)
+        with colY:
+            if st.button("使用说明", use_container_width=True):
+                st.session_state.show_help = not st.session_state.get("show_help", False)
+        with colZ:
+            if st.button("重 置", use_container_width=True):
+                st.session_state.master_uploaded = False
+                st.session_state.recipe_uploaded = False
+                st.session_state.extraction_success = False
+                st.session_state.extraction_result = None
+                st.session_state.result_title = ""
+                st.session_state.show_help = False
+                st.session_state.reset_counter = st.session_state.get("reset_counter", 0) + 1
+                for key in ["title_text", "master_pwd", "recipe_pwd"]:
+                    if key in st.session_state:
+                        del st.session_state[key]
+                st.success("已重置：文件、密码、标题均已清空")
+                st.rerun()
 
     # ---- 处理结果 ----
     if st.session_state.get("extraction_success", False):
         file_data = st.session_state.get("extraction_result")
         if isinstance(file_data, (bytes, bytearray)) and len(file_data) > 0:
-            st.markdown(
-                '<div class="module result-ok"><div class="mod-head"><span class="mod-no">04</span>'
-                '<b>处理结果</b><small>预览前 5 行 · 下载后即归档</small></div><div class="mod-pad">',
-                unsafe_allow_html=True,
-            )
-            try:
-                preview_df = pd.read_excel(io.BytesIO(file_data), nrows=5)
-                st.dataframe(preview_df, use_container_width=True)
-            except Exception:
-                pass
-            st.success("提取完成，可下载归档")
-            st.download_button(
-                label="下载结果 .xlsx",
-                data=file_data,
-                file_name=build_output_filename(st.session_state.get("result_title")),
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-            )
-            st.markdown("</div></div>", unsafe_allow_html=True)
+            with st.container(border=True, key="mod_result"):
+                st.markdown(
+                    '<div class="mod-head"><span class="mod-no">04</span>'
+                    '<b>处理结果</b><small>预览前 5 行 · 下载后即归档</small></div>',
+                    unsafe_allow_html=True,
+                )
+                try:
+                    preview_df = pd.read_excel(io.BytesIO(file_data), nrows=5)
+                    st.dataframe(preview_df, use_container_width=True)
+                except Exception:
+                    pass
+                st.success("提取完成，可下载归档")
+                st.download_button(
+                    label="下载结果 .xlsx",
+                    data=file_data,
+                    file_name=build_output_filename(st.session_state.get("result_title")),
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    use_container_width=True,
+                )
 
     # ---- 权限检查 ----
     if not is_permanent and remaining <= 0:
