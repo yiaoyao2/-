@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import Font, Border, Side, Alignment, PatternFill
 from openpyxl.utils import get_column_letter
 import msoffcrypto
+import streamlit.components.v1 as components
 
 # ============================================================
 # 1. 页面配置
@@ -23,98 +24,324 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-APP_VERSION = "v2.2"
+APP_VERSION = "v2.3"
 
 # ============================================================
-# 2. 档案纸样式（牛皮纸 · 墨蓝主色 · 无印章）
+# 2. 元素周期表主题（燕麦米 + 炭墨黑 + 森林墨绿）
 # ============================================================
 def load_css():
     st.markdown("""
     <style>
     .stApp {
-        background: #d9c8a9;
-        background-image: repeating-linear-gradient(0deg, transparent 0px, transparent 27px, rgba(115,90,55,.07) 27px, rgba(115,90,55,.07) 28px);
+        background: #F1EBDD;
+        color: #2A2A27;
+        font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     }
-    .stApp, .stApp p, .stApp span, .stApp li, .stApp label {
-        color: #352c1f;
-        font-family: "SimSun", "Songti SC", "Noto Serif SC", serif;
+    .stApp p, .stApp span, .stApp li, .stApp label, .stApp caption {
+        color: #2A2A27;
     }
     section.main > div { max-width: 1080px; margin: 0 auto; }
+    section.main { padding-top: 1.2rem; }
 
-    .folder-wrap { max-width: 480px; margin: 52px auto 0; }
-    .folder-tab {
-        width: 200px; margin: 0 auto; background: #dccaa6; border: 1px solid #c2af89;
-        border-bottom: none; border-radius: 6px 6px 0 0; text-align: center;
-        padding: 6px 0 0; font-size: 13px; letter-spacing: 3px; color: #7a6c4f;
+    /* ---------- 背景层：周期表水印 / 浮动元素块 ---------- */
+    .pgrid {
+        position: fixed; inset: 0; z-index: 0; pointer-events: none;
+        display: grid; grid-template-columns: repeat(auto-fill, 74px); gap: 10px; padding: 30px;
     }
-    .paper {
-        background: #eee0c2; border: 1px solid #c9b48d;
-        box-shadow: 2px 3px 0 rgba(100,75,40,.10);
-        padding: 26px 30px 22px; margin-top: 0; position: relative;
+    .pcell { width: 74px; height: 74px; border: 1px solid #D9D2C3; border-radius: 6px; opacity: .05; color: #191916; padding: 5px 6px; font-size: 11px; }
+    .pcell b { display: block; font-size: 19px; font-family: Georgia, "Songti SC", serif; margin-top: 4px; }
+    .tiles { position: fixed; inset: 0; z-index: 2; pointer-events: none; }
+    .tile {
+        position: absolute; width: 66px; height: 66px; pointer-events: auto; cursor: default;
+        background: rgba(255,252,244,.78); border: 1px solid #D9D2C3; border-radius: 8px;
+        padding: 6px 7px; transition: all .35s cubic-bezier(.2,.8,.3,1.2);
+        box-shadow: 0 2px 10px rgba(80,70,40,.06);
+        animation: float 7s ease-in-out infinite alternate;
     }
-    .paper .ptab {
-        display: inline-block; background: #e6d6b5; border: 1px solid #c9b48d;
-        border-bottom: none; border-radius: 4px 4px 0 0; font-size: 12px;
-        color: #7a6c4f; padding: 3px 16px 0; margin-left: -12px;
+    .tile .n { font-size: 10px; color: #8A8578; }
+    .tile .s { font-size: 21px; font-weight: 700; font-family: Georgia, "Songti SC", serif; color: #191916; line-height: 1.1; }
+    .tile .z { font-size: 9px; color: #8A8578; }
+    .tile:hover { transform: scale(1.22); border-color: #155C3B; background: #fffdf6; box-shadow: 0 10px 30px rgba(21,92,59,.18); z-index: 30; }
+    .tile .tip {
+        position: absolute; top: 74px; left: 50%; transform: translateX(-50%) translateY(6px);
+        background: #191916; color: #F1EBDD; font-size: 11px; line-height: 1.5; padding: 8px 12px;
+        border-radius: 6px; width: 150px; opacity: 0; pointer-events: none; transition: all .3s;
     }
-    .doc-org { text-align: center; font-size: 12px; letter-spacing: 6px; color: #85765a; margin: 0 0 8px; }
-    .doc-title { text-align: center; font-size: 26px; letter-spacing: 8px; color: #1f2f4d; font-weight: 700; margin: 0 0 6px; }
-    .doc-no { text-align: center; font-size: 12px; color: #85765a; margin: 0 0 18px; }
-    .doc-no b { color: #1f2f4d; font-weight: 600; }
-    .doc-hr { border: none; border-top: 1px solid #c9b48d; margin: 0 0 20px; }
+    .tile .tip::before { content: ""; position: absolute; top: -4px; left: 50%; transform: translateX(-50%) rotate(45deg); width: 8px; height: 8px; background: #191916; }
+    .tile:hover .tip { opacity: 1; transform: translateX(-50%) translateY(0); }
+    @keyframes float { from { translate: 0 0; } to { translate: 0 -14px; } }
+    @media (max-width: 1280px) { .tiles { display: none; } }
 
-    .doc-head {
-        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
-        padding: 20px 26px 14px; border-bottom: 2px solid #1f2f4d; background: #eee0c2; margin-bottom: 0;
+    /* ---------- 登录页 ---------- */
+    .brand-panel {
+        background: #191916; color: #F1EBDD; border-radius: 12px;
+        padding: 46px 40px 34px; position: relative; overflow: hidden; min-height: 520px;
     }
-    .doc-head .dh-left { display: flex; gap: 12px; align-items: center; }
-    .dh-mark {
-        width: 42px; height: 42px; border: 2px solid #1f2f4d; color: #1f2f4d;
-        font-size: 19px; display: flex; align-items: center; justify-content: center; font-weight: 700;
+    .brand-panel .logo {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 44px; height: 44px; background: #155C3B; color: #F1EBDD;
+        border-radius: 10px; font-size: 20px; font-weight: 700; margin-bottom: 20px;
     }
-    .doc-head h1 { font-size: 20px; letter-spacing: 4px; color: #1f2f4d; margin: 0; font-weight: 700; }
-    .doc-head .dh-sub { font-size: 11px; color: #85765a; margin: 2px 0 0; }
-    .doc-head .dh-right { font-size: 12px; color: #6f6146; text-align: right; line-height: 1.8; }
+    .brand-panel h1 { font-size: 27px; letter-spacing: 2px; font-weight: 600; line-height: 1.4; margin: 0 0 12px; font-family: "Songti SC", "SimSun", serif; color: #F1EBDD; }
+    .brand-panel p.desc { font-size: 13px; color: #B5AF9F; line-height: 1.9; margin: 0 0 20px; }
+    .brand-panel .feat { list-style: none; font-size: 12.5px; color: #E9E2D0; margin: 0 0 22px; padding: 0; }
+    .brand-panel .feat li { padding: 6px 0; display: flex; align-items: center; gap: 10px; }
+    .brand-panel .feat li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #155C3B; flex-shrink: 0; }
+    .elem-row { display: flex; gap: 10px; }
+    .elem { width: 62px; height: 62px; border: 1px solid rgba(241,235,221,.25); border-radius: 8px; padding: 6px 8px; transition: all .3s; }
+    .elem .n { font-size: 10px; color: #8A8578; }
+    .elem .s { font-size: 20px; font-family: Georgia, "Songti SC", serif; color: #F1EBDD; }
+    .elem:hover { border-color: #2E7D52; background: rgba(21,92,59,.18); transform: translateY(-4px); }
+    .bp-art { position: absolute; right: 16px; bottom: 14px; width: 190px; opacity: .5; color: #F1EBDD; }
+    .privacy { text-align: center; font-size: 11px; color: #B5AF9F; margin-top: 18px; line-height: 1.8; }
 
-    .flow { display: flex; justify-content: center; flex-wrap: wrap; background: #eee0c2; padding: 14px 0 0; }
-    .fstep {
-        display: flex; gap: 8px; align-items: center; padding: 0 22px 12px;
-        font-size: 14px; color: #a3956f; border-bottom: 3px solid transparent;
-    }
-    .fstep.on { color: #1f2f4d; font-weight: 700; border-bottom-color: #1f2f4d; }
-    .fstep.done { color: #6f6146; }
-    .fstep .sq { width: 20px; height: 20px; border: 1.5px solid currentColor; font-size: 11px; display: flex; align-items: center; justify-content: center; }
-    .body-wrap { padding-top: 26px; }
+    .stTabs [data-baseweb="tab"] { font-size: 14.5px; color: #8A8578; }
+    .stTabs [aria-selected="true"] { color: #191916 !important; font-weight: 600; }
+    .stTabs [data-baseweb="tab-highlight"] { background-color: #155C3B; height: 2.5px; }
 
-    .muted { font-size: 11px; color: #a3956f; text-align: center; line-height: 1.9; letter-spacing: 1px; }
-    .pt-h { font-size: 15px; color: #1f2f4d; letter-spacing: 2px; margin: 0 0 10px; font-weight: 700; }
-
+    /* ---------- 输入控件 ---------- */
     .stTextInput > div > div > input {
-        background: transparent; border: none; border-bottom: 1px solid #b09a72;
-        border-radius: 0; color: #352c1f; font-family: "SimSun", "Songti SC", serif;
+        background: #FFFDF6; border: 1px solid #D9D2C3; border-radius: 9px;
+        color: #2A2A27; font-size: 13.5px;
     }
-    .stTextInput > div > div > input:focus { box-shadow: none; border-bottom: 1.5px solid #1f2f4d; }
-    .stTextInput label, .stFileUploader label, .stRadio label {
-        color: #4c4030 !important; font-family: "SimSun", "Songti SC", serif; font-size: 14px;
+    .stTextInput > div > div > input:focus {
+        border-color: #155C3B; box-shadow: 0 0 0 3px rgba(21,92,59,.12);
     }
-    .stButton > button {
-        background: #1f2f4d; color: #f0e6cf; border: 1px solid #1f2f4d;
-        border-radius: 2px; letter-spacing: 4px; font-family: "SimSun", "Songti SC", serif;
+    .stTextInput label, .stFileUploader label {
+        color: #2A2A27 !important; font-size: 13px;
     }
-    .stButton > button:hover { background: #2c4468; color: #ffffff; }
-    .stButton > button[kind="secondary"] { background: transparent; color: #1f2f4d; }
     .stFileUploader {
-        border: 1.5px dashed #b09a72; border-radius: 4px;
-        padding: 6px 10px 0; background: rgba(255,250,235,.4);
+        border: 1.6px dashed #C8BFA8; border-radius: 11px;
+        padding: 6px 10px 0; background: rgba(255,253,246,.6);
+        transition: all .3s;
     }
-    .stFileUploader > div > small, .stFileUploader section[data-testid="stFileUploaderDropzone"] {
-        color: #a3956f !important;
+    .stFileUploader:hover { border-color: #155C3B; background: rgba(21,92,59,.04); }
+    .stFileUploader section[data-testid="stFileUploaderDropzone"] { background: transparent; border: none; }
+    .stFileUploader > div > small, button[data-testid="stFileUploaderBrowseButton"] span { color: #8A8578; }
+    button[data-testid="stFileUploaderBrowseButton"] {
+        background: transparent; border: 1px solid #C8BFA8; color: #2A2A27; border-radius: 8px;
     }
-    .stTabs [data-baseweb="tab"] { font-family: "SimSun", "Songti SC", serif; color: #6f6146; }
-    .stTabs [aria-selected="true"] { color: #1f2f4d !important; }
-    div[data-testid="stDataFrame"] { border: 1px solid #c9b48d; }
+    .stRadio label { color: #2A2A27 !important; font-size: 13px; }
+
+    /* ---------- 按钮 ---------- */
+    .stButton > button {
+        background: #155C3B; color: #F7F2E7; border: none; border-radius: 9px;
+        letter-spacing: 4px; position: relative; overflow: hidden;
+        transition: background .25s;
+    }
+    .stButton > button:hover { background: #1B7048; color: #ffffff; }
+    .stButton > button::after {
+        content: ""; position: absolute; top: 0; left: -80%; width: 50%; height: 100%;
+        background: linear-gradient(105deg, transparent, rgba(255,255,255,.22), transparent);
+        animation: shine 3.2s ease-in-out infinite;
+    }
+    .stButton > button[kind="secondary"] {
+        background: #FFFDF6; color: #2A2A27; border: 1px solid #D9D2C3;
+    }
+    .stButton > button[kind="secondary"]:hover { border-color: #155C3B; color: #155C3B; }
+    .stButton > button[kind="secondary"]::after { display: none; }
+    @keyframes shine { 0%, 55% { left: -80%; } 100% { left: 130%; } }
+
+    /* ---------- 工作台 ---------- */
+    .work-head {
+        display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+        padding: 18px 26px 14px; border-bottom: 1px solid #D9D2C3;
+        background: #F7F2E7; border-radius: 12px 12px 0 0;
+    }
+    .wh-left { display: flex; gap: 12px; align-items: center; }
+    .wh-mark { width: 40px; height: 40px; background: #155C3B; border-radius: 10px; color: #F1EBDD; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 18px; }
+    .wh-left h2 { font-size: 17px; color: #191916; font-family: "Songti SC", "SimSun", serif; margin: 0; }
+    .wh-left small { display: block; font-size: 11px; color: #8A8578; margin-top: 2px; }
+    .wh-right { display: flex; gap: 10px; align-items: center; font-size: 12.5px; color: #2A2A27; }
+    .tag-mint { background: #E2EFE5; color: #155C3B; padding: 4px 13px; border-radius: 20px; font-size: 12px; }
+
+    .steps { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; padding: 26px 26px 10px; background: #F7F2E7; }
+    .stp { display: flex; align-items: center; }
+    .stp .dot {
+        width: 34px; height: 34px; border-radius: 50%; border: 2px solid #D9D2C3;
+        color: #8A8578; display: flex; align-items: center; justify-content: center;
+        font-size: 14px; font-weight: 600; background: #FFFDF6; transition: all .3s;
+    }
+    .stp .lb { margin-left: 10px; font-size: 13.5px; color: #8A8578; }
+    .stp.on .dot { border-color: #155C3B; background: #155C3B; color: #F7F2E7; box-shadow: 0 0 0 6px rgba(21,92,59,.12); }
+    .stp.on .lb { color: #191916; font-weight: 600; }
+    .stp.done .dot { border-color: #155C3B; color: #155C3B; }
+    .stp.done .lb { color: #2A2A27; }
+    .stp .ln { width: 80px; height: 2px; background: #D9D2C3; margin: 0 14px; position: relative; overflow: hidden; }
+    .stp .ln::after { content: ""; position: absolute; inset: 0; background: #155C3B; transform: scaleX(0); transform-origin: left; transition: transform .8s ease; }
+    .stp.done .ln::after { transform: scaleX(1); }
+
+    .module {
+        border: 1px solid #D9D2C3; border-radius: 12px; background: #FFFDF6;
+        margin: 18px 0; overflow: hidden; transition: box-shadow .3s, border-color .3s;
+    }
+    .module:hover { box-shadow: 0 8px 26px rgba(80,70,40,.10); border-color: #C8BFA8; }
+    .mod-head { display: flex; align-items: baseline; gap: 12px; padding: 15px 22px 4px; }
+    .mod-no { font-size: 12px; color: #B5AF9F; font-family: Georgia, serif; letter-spacing: 1px; }
+    .mod-head b { font-size: 15px; color: #191916; }
+    .mod-head small { font-size: 11.5px; color: #8A8578; }
+    .mod-pad { padding: 12px 22px 18px; }
+    .drop-icon { width: 38px; height: 38px; margin: 2px auto 4px; color: #8A8578; transition: color .3s; }
+    .module:hover .drop-icon { color: #155C3B; }
+    .drop-hint { text-align: center; font-size: 11.5px; color: #8A8578; line-height: 1.7; margin-top: 2px; }
+
+    .result-ok { border-color: #155C3B; }
+    .muted { font-size: 11px; color: #B5AF9F; text-align: center; line-height: 1.9; margin-top: 10px; }
+    div[data-testid="stDataFrame"] { border: 1px solid #D9D2C3; border-radius: 10px; }
     </style>
     """, unsafe_allow_html=True)
+
+ELEMENT_TILES = [
+    {"s": "H",  "n": 1,  "zh": "氢", "use": "水（H₂O）基础溶剂",       "x": "3%",  "y": "14%", "t": 7},
+    {"s": "C",  "n": 6,  "zh": "碳", "use": "有机成分骨架 · 活性物载体", "x": "91%", "y": "10%", "t": 9},
+    {"s": "O",  "n": 8,  "zh": "氧", "use": "氢氧化物 · 氧化还原体系",  "x": "5%",  "y": "58%", "t": 8},
+    {"s": "Si", "n": 14, "zh": "硅", "use": "硅氧烷 · 顺滑成膜剂",      "x": "93%", "y": "46%", "t": 10},
+    {"s": "P",  "n": 15, "zh": "磷", "use": "磷脂 · 屏障修护",          "x": "7%",  "y": "84%", "t": 8.5},
+    {"s": "Ti", "n": 22, "zh": "钛", "use": "二氧化钛 · 物理防晒剂",    "x": "90%", "y": "78%", "t": 7.5},
+    {"s": "Fe", "n": 26, "zh": "铁", "use": "氧化铁 · 矿物着色",        "x": "94%", "y": "26%", "t": 11},
+    {"s": "Zn", "n": 30, "zh": "锌", "use": "氧化锌 · 防晒控油",         "x": "2%",  "y": "34%", "t": 9.5},
+    {"s": "Au", "n": 79, "zh": "金", "use": "金箔 · 悦色提亮",          "x": "4%",  "y": "68%", "t": 10.5},
+]
+
+GRID_SYMBOLS = ["H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P",
+                "S", "Cl", "Ar", "K", "Ca", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn",
+                "Ga", "Se", "Rb", "Sr", "Zr", "Ag", "Sn", "I", "Ba", "Pt", "Au", "Hg", "Pb"]
+
+def render_background():
+    """背景三层中的两层：周期表水印 + 浮动元素块（纯 HTML/CSS，粒子画布单独注入）。"""
+    cells, idx = [], 0
+    for _ in range(90):
+        sym = GRID_SYMBOLS[idx % len(GRID_SYMBOLS)]
+        cells.append(f'<div class="pcell"><span>{idx + 1}</span><b>{sym}</b></div>')
+        idx += 7
+    tiles = "".join(
+        f'<div class="tile" style="left:{e["x"]};top:{e["y"]};animation-duration:{e["t"]}s">'
+        f'<div class="n">{e["n"]}</div><div class="s">{e["s"]}</div><div class="z">{e["zh"]}</div>'
+        f'<div class="tip"><b>{e["s"]} · {e["zh"]}</b><br>{e["use"]}</div></div>'
+        for e in ELEMENT_TILES
+    )
+    st.markdown(
+        f'<div class="pgrid">{"".join(cells)}</div><div class="tiles">{tiles}</div>',
+        unsafe_allow_html=True,
+    )
+
+def render_molecule_canvas():
+    """分子粒子背景层：注入到页面根节点，鼠标可推开；沙箱受限时静默跳过。"""
+    components.html("""
+    <script>
+    (function () {
+      try {
+        var doc = window.parent.document;
+        if (doc.getElementById('mol-canvas')) return;
+        var cvs = doc.createElement('canvas');
+        cvs.id = 'mol-canvas';
+        cvs.style.cssText = 'position:fixed;inset:0;z-index:1;pointer-events:none;';
+        doc.body.appendChild(cvs);
+        var ctx = cvs.getContext('2d');
+        var mouse = { x: -9999, y: -9999 };
+        function resize() { cvs.width = doc.documentElement.clientWidth; cvs.height = doc.documentElement.clientHeight; }
+        resize();
+        doc.defaultView.addEventListener('resize', resize);
+        doc.defaultView.addEventListener('mousemove', function (e) { mouse.x = e.clientX; mouse.y = e.clientY; });
+        var W = doc.documentElement.clientWidth, H = doc.documentElement.clientHeight, pts = [];
+        for (var i = 0; i < 55; i++) {
+          pts.push({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .5, vy: (Math.random() - .5) * .5, r: 1.6 + Math.random() * 1.8 });
+        }
+        function tick() {
+          W = cvs.width; H = cvs.height;
+          ctx.clearRect(0, 0, W, H);
+          for (var i = 0; i < pts.length; i++) {
+            var p = pts[i];
+            var dx = p.x - mouse.x, dy = p.y - mouse.y, d2 = dx * dx + dy * dy;
+            if (d2 < 140 * 140) { var f = (140 - Math.sqrt(d2)) / 140 * .35; p.vx += (dx / (Math.sqrt(d2) || 1)) * f; p.vy += (dy / (Math.sqrt(d2) || 1)) * f; }
+            p.vx *= .985; p.vy *= .985;
+            p.x += p.vx; p.y += p.vy;
+            if (p.x < -20) p.x = W + 20; if (p.x > W + 20) p.x = -20;
+            if (p.y < -20) p.y = H + 20; if (p.y > H + 20) p.y = -20;
+            ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fillStyle = 'rgba(21,92,59,.20)'; ctx.fill();
+          }
+          for (var a = 0; a < pts.length; a++) for (var b = a + 1; b < pts.length; b++) {
+            var q = pts[a], w = pts[b], dd = (q.x - w.x) * (q.x - w.x) + (q.y - w.y) * (q.y - w.y);
+            if (dd < 115 * 115) {
+              ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(w.x, w.y);
+              ctx.strokeStyle = 'rgba(21,92,59,' + (0.10 * (1 - Math.sqrt(dd) / 115)).toFixed(3) + ')';
+              ctx.lineWidth = 1; ctx.stroke();
+            }
+          }
+          requestAnimationFrame(tick);
+        }
+        tick();
+      } catch (e) { /* 沙箱受限时跳过，不影响页面 */ }
+    })();
+    </script>
+    """, height=0)
+
+def render_steps(stage):
+    """三步进度条：stage 0/1/2 = 上传/设置/提取 激活；3 = 全部完成。"""
+    names = ["上传文件", "设置参数", "执行提取"]
+    html = ['<div class="steps">']
+    for i, name in enumerate(names):
+        if i > 0:
+            done_cls = "done" if stage > i else ""
+            html.append(f'<div class="stp {done_cls}"><div class="ln"></div>')
+        if stage == i:
+            html.append(f'<div class="dot">{i + 1}</div><div class="lb">{name}</div></div>')
+        elif stage > i:
+            html.append(f'<div class="dot">✓</div><div class="lb">{name}</div></div>')
+        else:
+            html.append(f'<div class="dot">{i + 1}</div><div class="lb">{name}</div></div>')
+    html.append("</div>")
+    st.markdown("".join(html), unsafe_allow_html=True)
+
+def render_brand_panel():
+    st.markdown("""
+    <div class="brand-panel">
+        <div class="logo">配</div>
+        <h1>备案配方表<br>输出系统</h1>
+        <p class="desc">面向化妆品研发与备案人员的配方解析工具：多工作表遍历、重复原料合并、成分含量自动计算，一键导出合规备案表格。</p>
+        <ul class="feat">
+            <li>元素级成分追溯 · 与周期表一一对应</li>
+            <li>复合原料自动合并 · 含量自动折算</li>
+            <li>文件全程内存处理 · 不存储不转发</li>
+        </ul>
+        <div class="elem-row">
+            <div class="elem"><div class="n">1</div><div class="s">H</div><div class="n">氢·水基</div></div>
+            <div class="elem"><div class="n">14</div><div class="s">Si</div><div class="n">硅·顺滑</div></div>
+            <div class="elem"><div class="n">22</div><div class="s">Ti</div><div class="n">钛·防晒</div></div>
+            <div class="elem"><div class="n">30</div><div class="s">Zn</div><div class="n">锌·控油</div></div>
+        </div>
+        <svg class="bp-art" viewBox="0 0 220 140" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M20 110 h44 a10 10 0 0 0 10-10 V60 a8 8 0 0 1 8-8 h6"></path>
+            <path d="M88 52 h10 a8 8 0 0 1 8 8 v40 a10 10 0 0 0 10 10 h36"></path>
+            <path d="M152 110 h44"></path>
+            <circle cx="96" cy="30" r="12"></circle><circle cx="130" cy="22" r="9"></circle>
+            <path d="M106 30 h15 M130 31 v6"></path>
+            <path d="M170 34 l8 8 M178 34 l-8 8"></path>
+        </svg>
+    </div>
+    """, unsafe_allow_html=True)
+
+def render_drop_open(icon, hint, key=""):
+    """上传区开口：线稿图标 + 格式提示，随后是原生上传组件。"""
+    st.markdown(
+        f'{icon}<p class="drop-hint">{hint}</p>',
+        unsafe_allow_html=True,
+    )
+
+ICON_JAR = """
+<svg class="drop-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+  <rect x="8" y="19" width="32" height="22" rx="4"></rect>
+  <path d="M14 19 v-4 a4 4 0 0 1 4-4 h12 a4 4 0 0 1 4 4 v4"></path>
+  <path d="M8 27 h32" opacity=".45"></path>
+</svg>"""
+
+ICON_DROPPER = """
+<svg class="drop-icon" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round">
+  <rect x="17" y="15" width="14" height="27" rx="3"></rect>
+  <path d="M20 15 v-4 h8 v4"></path>
+  <rect x="21" y="2" width="6" height="6" rx="1.5"></rect>
+  <path d="M17 27 h14" opacity=".45"></path>
+</svg>"""
 
 # ============================================================
 # 3. 会话状态
@@ -329,7 +556,7 @@ def find_header_row(df, code_kws, ratio_kws):
     return None
 
 def load_master(master_file, master_pwd):
-    """读取母表，返回 (列映射, 错误提示)；成功时错误提示为 None。"""
+    """读取母表，返回 (母表信息, 错误提示)；成功时错误提示为 None。"""
     raw = master_file.read()
     master_file.seek(0)
     try:
@@ -759,88 +986,67 @@ def build_output_filename(title):
     base = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", (title or "").strip()) or "提取结果"
     return f"{base}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
 
-def render_flow(files_in, archived):
-    """收件 → 登记 → 处理 → 归档 的公文式步骤条。"""
-    if archived:
-        states = [("✓", "收件", "done"), ("✓", "登记", "done"), ("✓", "处理", "done"), ("4", "归档", "on")]
-    elif files_in:
-        states = [("✓", "收件", "done"), ("✓", "登记", "done"), ("3", "处理", "on"), ("4", "归档", "")]
-    else:
-        states = [("1", "收件", "on"), ("2", "登记", ""), ("3", "处理", ""), ("4", "归档", "")]
-    html = '<div class="flow">'
-    for sq, label, cls in states:
-        html += f'<div class="fstep {cls}"><span class="sq">{sq}</span>{label}</div>'
-    html += "</div>"
-    st.markdown(html, unsafe_allow_html=True)
-
 # ============================================================
-# 10. 登录页（档案袋封面）
+# 10. 登录页（品牌分栏）
 # ============================================================
 def auth_page():
     init_session_state()
     load_css()
+    render_background()
+    render_molecule_canvas()
 
-    today = datetime.now().strftime("%Y-%m-%d")
-    st.markdown(
-        f"""
-        <div class="folder-wrap">
-            <div class="folder-tab">卷 宗 · 保 密</div>
-            <div class="paper">
-                <p class="doc-org">配方备案资料专用</p>
-                <div class="doc-title">备案配方表输出系统</div>
-                <p class="doc-no">档案编号 <b>{st.session_state.archive_no}</b> · 经办人 ______ · 日期 {today}</p>
-                <hr class="doc-hr">
-        """,
-        unsafe_allow_html=True,
-    )
-    tab1, tab2 = st.tabs(["登 录", "注 册"])
-    with tab1:
-        username = st.text_input("用户名", key="login_user", placeholder="请输入用户名")
-        password = st.text_input("密码", type="password", key="login_pwd", placeholder="请输入密码")
-        if st.button("登 录", use_container_width=True):
-            user = get_user(username)
-            if user and user[2] == hash_pwd(password):
-                st.session_state.user = username
-                grant_free_uses(username)
-                st.rerun()
-            else:
-                st.error("用户名或密码错误")
-    with tab2:
-        new_user = st.text_input("设置用户名", key="reg_user", placeholder="请设置用户名")
-        new_pwd = st.text_input("设置密码", type="password", key="reg_pwd", placeholder="至少4位")
-        confirm_pwd = st.text_input("确认密码", type="password", key="reg_confirm", placeholder="再次输入")
-        if st.button("注 册", use_container_width=True):
-            if not new_user or not new_pwd:
-                st.warning("请填写完整信息")
-            elif new_pwd != confirm_pwd:
-                st.warning("两次密码不一致")
-            elif len(new_pwd) < 4:
-                st.warning("密码至少4位")
-            elif create_user(new_user, new_pwd):
-                st.success("注册成功，请登录")
-            else:
-                st.error("用户名已存在")
+    col_brand, col_form = st.columns([1.15, 1], gap="large")
+    with col_brand:
+        render_brand_panel()
+    with col_form:
+        tab1, tab2 = st.tabs(["登 录", "注 册"])
+        with tab1:
+            username = st.text_input("用户名", key="login_user", placeholder="请输入用户名")
+            password = st.text_input("密码", type="password", key="login_pwd", placeholder="请输入密码")
+            if st.button("登 录", use_container_width=True, type="primary"):
+                user = get_user(username)
+                if user and user[2] == hash_pwd(password):
+                    st.session_state.user = username
+                    grant_free_uses(username)
+                    st.rerun()
+                else:
+                    st.error("用户名或密码错误")
+        with tab2:
+            new_user = st.text_input("设置用户名", key="reg_user", placeholder="请设置用户名")
+            new_pwd = st.text_input("设置密码", type="password", key="reg_pwd", placeholder="至少4位")
+            confirm_pwd = st.text_input("确认密码", type="password", key="reg_confirm", placeholder="再次输入")
+            if st.button("注 册", use_container_width=True):
+                if not new_user or not new_pwd:
+                    st.warning("请填写完整信息")
+                elif new_pwd != confirm_pwd:
+                    st.warning("两次密码不一致")
+                elif len(new_pwd) < 4:
+                    st.warning("密码至少4位")
+                elif create_user(new_user, new_pwd):
+                    st.success("注册成功，请登录")
+                else:
+                    st.error("用户名已存在")
 
-    st.markdown('<hr class="doc-hr">', unsafe_allow_html=True)
-    if st.button("以游客身份体验（免费 3 次）", use_container_width=True):
-        st.session_state.user = "guest"
-        st.session_state.guest_remaining = 3
-        st.rerun()
-    st.markdown(
-        """
-        <p class="muted">附注：上传文件仅在处理期间存在于服务器内存，完成或失败即释放；<br>
-        不存储、不转发、无人工查看。本页即档案袋封面，不作他用。</p>
-        </div></div>
-        """,
-        unsafe_allow_html=True,
-    )
+        if st.button("以游客身份体验（免费 3 次）", use_container_width=True):
+            st.session_state.user = "guest"
+            st.session_state.guest_remaining = 3
+            st.rerun()
+        st.markdown(
+            """
+            <p class="privacy">上传文件仅在处理期间存在于服务器内存，完成或失败即释放<br>
+            不存储 · 不转发 · 无人工查看</p>
+            """,
+            unsafe_allow_html=True,
+        )
 
 # ============================================================
-# 11. 工作台（卷宗处理页）
+# 11. 工作台
 # ============================================================
 def main_page():
     init_session_state()
     load_css()
+    render_background()
+    render_molecule_canvas()
 
     is_guest = st.session_state.user == "guest"
     if is_guest:
@@ -855,31 +1061,36 @@ def main_page():
         remaining = user[3]
         is_permanent = user[4]
 
-    # ---- 卷宗抬头 ----
-    today = datetime.now().strftime("%Y年%m月%d日")
+    # ---- 顶部状态栏 ----
     st.markdown(
         f"""
-        <div class="doc-head">
-            <div class="dh-left">
-                <div class="dh-mark">配</div>
+        <div class="work-head">
+            <div class="wh-left">
+                <div class="wh-mark">配</div>
                 <div>
-                    <h1>备案配方表输出系统</h1>
-                    <p class="dh-sub">配方表 → 备案标准表 · 卷宗编号 {st.session_state.archive_no}</p>
+                    <h2>备案配方表输出系统</h2>
+                    <small>配方表 → 备案标准表 · 卷宗编号 {st.session_state.archive_no}</small>
                 </div>
             </div>
-            <div class="dh-right">经办人：{st.session_state.user}<br>{today} · 内部资料</div>
+            <div class="wh-right">
+                <span>经办人：{st.session_state.user}</span>
+                <span class="tag-mint">剩余 {remaining} / 3 次</span>
+                <span style="color:#8A8578;">{datetime.now().strftime('%Y年%m月%d日')}</span>
+            </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-    files_in = st.session_state.get("master_uploaded", False) and st.session_state.get("recipe_uploaded", False)
-    render_flow(files_in, st.session_state.get("extraction_success", False))
 
-    col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 5])
-    with col_btn1:
+    files_in = st.session_state.get("master_uploaded", False) and st.session_state.get("recipe_uploaded", False)
+    archived = st.session_state.get("extraction_success", False)
+    render_steps(3 if archived else (2 if files_in else 0))
+
+    col_a, col_b, col_c = st.columns([1, 1, 5])
+    with col_a:
         if st.button("使用码", key="master_btn"):
             st.session_state.show_master_input = not st.session_state.show_master_input
-    with col_btn2:
+    with col_b:
         if st.button("退 出", key="logout_btn"):
             if is_guest:
                 st.session_state.user = None
@@ -888,9 +1099,8 @@ def main_page():
                 st.session_state.guest_remaining = 3
             st.query_params.clear()
             st.rerun()
-    with col_btn3:
-        st.markdown(f'<p class="muted" style="text-align:right;margin-top:6px;">剩余次数：{remaining} / 3</p>',
-                    unsafe_allow_html=True)
+    with col_c:
+        st.write("")
 
     if st.session_state.get("show_master_input", False):
         master_code = st.text_input("请输入使用码", type="password")
@@ -906,30 +1116,40 @@ def main_page():
             else:
                 st.error("使用码无效")
 
-    st.markdown('<div class="body-wrap">', unsafe_allow_html=True)
-
-    # ---- 附件一 / 附件二 ----
     reset_suffix = st.session_state.get("reset_counter", 0)
+
+    # ---- 模块 01 · 上传文件 ----
+    st.markdown(
+        '<div class="module"><div class="mod-head"><span class="mod-no">01</span><b>上传文件</b>'
+        '<small>母表 + 配方表，支持 xlsx / xls，可设打开密码</small></div><div class="mod-pad">',
+        unsafe_allow_html=True,
+    )
     col1, col2 = st.columns(2)
     with col1:
-        st.markdown('<div class="paper"><span class="ptab">附件一 · 母表</span><p class="pt-h">收件：母表（物料信息表）</p>', unsafe_allow_html=True)
-        master_file = st.file_uploader("母表", type=["xlsx", "xls"], key=f"master_upload_{reset_suffix}", label_visibility="collapsed")
+        render_drop_open(ICON_JAR, "母表（物料信息表）<br>需含「编码 / 编号」列 · 支持多工作表")
+        master_file = st.file_uploader("母表", type=["xlsx", "xls"], key=f"master_upload_{reset_suffix}",
+                                       label_visibility="collapsed")
         if master_file:
             st.session_state.master_uploaded = True
-        st.caption("需包含「编码 / 编号」列 · 支持多工作表与合并单元格")
-        master_pwd = st.text_input("母表打开密码（如无则留空）", type="password", key="master_pwd")
-        st.markdown("</div>", unsafe_allow_html=True)
     with col2:
-        st.markdown('<div class="paper"><span class="ptab">附件二 · 配方表</span><p class="pt-h">收件：配方表（原料代码 + 配比）</p>', unsafe_allow_html=True)
-        recipe_file = st.file_uploader("配方表", type=["xlsx", "xls"], key=f"recipe_upload_{reset_suffix}", label_visibility="collapsed")
+        render_drop_open(ICON_DROPPER, "配方表（原料代码 + 配比）<br>相同代码配比自动合并")
+        recipe_file = st.file_uploader("配方表", type=["xlsx", "xls"], key=f"recipe_upload_{reset_suffix}",
+                                       label_visibility="collapsed")
         if recipe_file:
             st.session_state.recipe_uploaded = True
-        st.caption("需包含「原料代码」「配比」列 · 相同代码配比自动合并")
+    colp1, colp2 = st.columns(2)
+    with colp1:
+        master_pwd = st.text_input("母表打开密码（如无则留空）", type="password", key="master_pwd")
+    with colp2:
         recipe_pwd = st.text_input("配方表打开密码（如无则留空）", type="password", key="recipe_pwd")
-        st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("</div></div>", unsafe_allow_html=True)
 
-    # ---- 登记栏 ----
-    st.markdown('<div class="paper"><span class="ptab">登记栏</span><p class="pt-h">登记：提取参数</p>', unsafe_allow_html=True)
+    # ---- 模块 02 · 设置参数 ----
+    st.markdown(
+        '<div class="module"><div class="mod-head"><span class="mod-no">02</span><b>设置参数</b>'
+        '<small>标题将成为导出文件名</small></div><div class="mod-pad">',
+        unsafe_allow_html=True,
+    )
     colA, colB = st.columns(2)
     with colA:
         title_text = st.text_input("表格标题（将作为文件名）", placeholder="例如：如微胶原抗皱面霜配方", key="title_text")
@@ -940,54 +1160,19 @@ def main_page():
             codes = st.text_input("输入新原料代码（逗号分隔）", placeholder="例如：YG001,YG002")
             if codes:
                 new_material_codes = [c.strip().upper() for c in codes.split(",") if c.strip()]
-    st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("</div></div>", unsafe_allow_html=True)
 
-    # ---- 处理结果（成功后置顶展示）----
-    if st.session_state.get("extraction_success", False):
-        file_data = st.session_state.get("extraction_result")
-        if isinstance(file_data, (bytes, bytearray)) and len(file_data) > 0:
-            st.markdown('<div class="paper"><span class="ptab">处理结果 · 归档</span>', unsafe_allow_html=True)
-            try:
-                preview_df = pd.read_excel(io.BytesIO(file_data), nrows=5)
-                st.markdown('<p class="pt-h">结果预览（前 5 行）</p>', unsafe_allow_html=True)
-                st.dataframe(preview_df, use_container_width=True)
-            except Exception:
-                pass
-            st.success("提取完成，可下载归档")
-            st.download_button(
-                label="下载结果 .xlsx",
-                data=file_data,
-                file_name=build_output_filename(st.session_state.get("result_title")),
-                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                use_container_width=True,
-            )
-            st.markdown("</div>", unsafe_allow_html=True)
-
-    # ---- 权限检查 ----
-    if not is_permanent and remaining <= 0:
-        st.markdown(
-            """
-            <div class="paper"><span class="ptab">批注</span>
-            <p class="pt-h">本卷宗可用次数已用完</p>
-            <p class="muted" style="text-align:left;">请注册 / 登录获取新次数，或输入使用码解锁永久授权。</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        if os.path.exists("wechat_qr.png"):
-            st.image("wechat_qr.png", caption="微信收款码", width=250)
-        else:
-            st.info("请将收款码图片命名为 wechat_qr.png 放在本程序同目录下")
-        st.markdown("</div>", unsafe_allow_html=True)
-        return
-
-    # ---- 处理 ----
-    st.markdown('<div class="paper"><span class="ptab">处理</span>', unsafe_allow_html=True)
-    colX, colY, colZ = st.columns([2, 1, 1])
+    # ---- 模块 03 · 执行提取 ----
+    st.markdown(
+        '<div class="module"><div class="mod-head"><span class="mod-no">03</span><b>执行提取</b>'
+        '<small>处理在内存中完成，结束即释放</small></div><div class="mod-pad">',
+        unsafe_allow_html=True,
+    )
+    colX, colY, colZ = st.columns([3, 1, 1])
     with colX:
         if st.button("开 始 提 取", type="primary", use_container_width=True):
             if not master_file or not recipe_file:
-                st.error("请先上传附件一（母表）与附件二（配方表）")
+                st.error("请先上传母表与配方表")
             else:
                 with st.spinner("正在处理，请稍候…"):
                     success, result = run_extraction(
@@ -1024,22 +1209,60 @@ def main_page():
                     del st.session_state[key]
             st.success("已重置：文件、密码、标题均已清空")
             st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
+    st.markdown("</div></div>", unsafe_allow_html=True)
+
+    # ---- 处理结果 ----
+    if st.session_state.get("extraction_success", False):
+        file_data = st.session_state.get("extraction_result")
+        if isinstance(file_data, (bytes, bytearray)) and len(file_data) > 0:
+            st.markdown(
+                '<div class="module result-ok"><div class="mod-head"><span class="mod-no">04</span>'
+                '<b>处理结果</b><small>预览前 5 行 · 下载后即归档</small></div><div class="mod-pad">',
+                unsafe_allow_html=True,
+            )
+            try:
+                preview_df = pd.read_excel(io.BytesIO(file_data), nrows=5)
+                st.dataframe(preview_df, use_container_width=True)
+            except Exception:
+                pass
+            st.success("提取完成，可下载归档")
+            st.download_button(
+                label="下载结果 .xlsx",
+                data=file_data,
+                file_name=build_output_filename(st.session_state.get("result_title")),
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                use_container_width=True,
+            )
+            st.markdown("</div></div>", unsafe_allow_html=True)
+
+    # ---- 权限检查 ----
+    if not is_permanent and remaining <= 0:
+        st.markdown(
+            """
+            <div class="module"><div class="mod-head"><span class="mod-no">·</span><b>本卷宗可用次数已用完</b></div>
+            <div class="mod-pad"><p style="font-size:12.5px;color:#8A8578;line-height:1.9;">
+            请注册 / 登录获取新次数，或输入使用码解锁永久授权。</p></div></div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if os.path.exists("wechat_qr.png"):
+            st.image("wechat_qr.png", caption="微信收款码", width=250)
+        else:
+            st.info("请将收款码图片命名为 wechat_qr.png 放在本程序同目录下")
 
     if st.session_state.get("show_help", False):
         with st.expander("使用说明", expanded=True):
             st.markdown("""
-            **收件**：上传母表（需含「编码/编号」列，支持多工作表）与配方表（需含「原料代码」「配比」列）。
-            **登记**：填写表格标题；如有新原料请标记并填写代码。
-            **处理**：点击开始提取，相同代码配比自动合并，实际成分含量自动计算。
-            **归档**：下载结果表格；文件仅存于内存，服务器不留副本。
+            **上传文件**：母表（需含「编码/编号」列，支持多工作表）与配方表（需含「原料代码」「配比」列）。
+            **设置参数**：填写表格标题；如有新原料请标记并填写代码。
+            **执行提取**：点击开始提取，相同代码配比自动合并，实际成分含量自动计算。
+            **处理结果**：下载结果表格；文件仅存于内存，服务器不留副本。
             **次数**：游客免费 3 次（浏览器会话）；注册用户免费 3 次；使用码解锁永久授权。
             """)
 
     st.markdown(
         f"""
-        <p class="muted">{APP_VERSION} · 文件仅存于内存，处理完即释放 · 用毕归档，不留底稿</p>
-        </div>
+        <p class="muted">{APP_VERSION} · 文件仅存于内存，处理完即释放 · 元素级成分追溯，与周期表一一对应</p>
         """,
         unsafe_allow_html=True,
     )
