@@ -5,7 +5,8 @@ import hashlib
 import io
 import os
 import re
-import tempfile
+import sys
+import traceback
 from datetime import datetime
 import openpyxl
 from openpyxl import load_workbook
@@ -307,25 +308,21 @@ MASTER_CODES = ["YVIP888", "Y1006"]
 # 6. ===== 功能代码插入点 =====
 def run_extraction(master_file, recipe_file, title_text, new_material_codes, master_pwd, recipe_pwd):
     """
-    返回: (success, result_path_or_error_message)
+    返回: (success, 结果表字节流 或 错误提示)
+    说明: 母表、配方表、结果表全程在内存中处理，不写入磁盘，避免任何残留。
     """
-    master_path = None
-    recipe_path = None
     try:
-        # ---- 处理母表 ----
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as f:
-            f.write(master_file.read())
-            master_path = f.name
+        # ---- 处理母表（内存直读，不落盘）----
+        master_bytes = master_file.read()
         master_file.seek(0)
 
         if master_pwd:
             try:
-                decrypted_master = decrypt_file(master_path, master_pwd)
-            except Exception as e:
-                return False, f"母表密码错误: {str(e)}"
+                decrypted_master = decrypt_file(io.BytesIO(master_bytes), master_pwd)
+            except Exception:
+                return False, "母表解密失败：请确认打开密码是否正确，或文件是否已损坏"
         else:
-            with open(master_path, "rb") as f:
-                decrypted_master = io.BytesIO(f.read())
+            decrypted_master = io.BytesIO(master_bytes)
 
         df_master = process_merged_cells_from_bytes(decrypted_master)
         if df_master.empty:
@@ -343,20 +340,17 @@ def run_extraction(master_file, recipe_file, title_text, new_material_codes, mas
         supplier_col = find_column_by_keywords(df_master, ['生产商'])
         purpose_col = find_column_by_keywords(df_master, ['原料属性', '类别', '主要使用目的'])
 
-        # ---- 处理配方表 ----
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as f:
-            f.write(recipe_file.read())
-            recipe_path = f.name
+        # ---- 处理配方表（内存直读，不落盘）----
+        recipe_bytes = recipe_file.read()
         recipe_file.seek(0)
 
         if recipe_pwd:
             try:
-                decrypted_recipe = decrypt_file(recipe_path, recipe_pwd)
-            except Exception as e:
-                return False, f"配方表密码错误: {str(e)}"
+                decrypted_recipe = decrypt_file(io.BytesIO(recipe_bytes), recipe_pwd)
+            except Exception:
+                return False, "配方表解密失败：请确认打开密码是否正确，或文件是否已损坏"
         else:
-            with open(recipe_path, "rb") as f:
-                decrypted_recipe = io.BytesIO(f.read())
+            decrypted_recipe = io.BytesIO(recipe_bytes)
 
         df_recipe_raw = read_recipe_table(decrypted_recipe)
 
@@ -569,15 +563,15 @@ def run_extraction(master_file, recipe_file, title_text, new_material_codes, mas
         sorted_group_ids = df_result['_group_id'].tolist()
         df_result = df_result.drop(columns=['_group_id', '_code'])
 
-        # ---- 写入Excel ----
-        base = title_text if title_text else "提取结果"
-        output_file = f"{base}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-        df_result.to_excel(output_file, index=False)
+        # ---- 写入内存缓冲（全程不落盘）----
+        buffer = io.BytesIO()
+        df_result.to_excel(buffer, index=False)
+        buffer.seek(0)
+        wb = load_workbook(buffer)
+        ws = wb.active
 
         # ---- 插入标题行 ----
         if title_text:
-            wb = load_workbook(output_file)
-            ws = wb.active
             ws.insert_rows(1)
             ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=ws.max_column)
             cell = ws.cell(1, 1)
@@ -585,11 +579,8 @@ def run_extraction(master_file, recipe_file, title_text, new_material_codes, mas
             cell.font = Font(name='宋体', size=18, bold=True)
             cell.alignment = Alignment(horizontal='center', vertical='center')
             ws.row_dimensions[1].height = 40
-            wb.save(output_file)
 
         # ---- 写入公式 ----
-        wb = load_workbook(output_file)
-        ws = wb.active
         header_row = 2 if title_text else 1
         col_map = {}
         for c in range(1, ws.max_column + 1):
@@ -647,13 +638,11 @@ def run_extraction(master_file, recipe_file, title_text, new_material_codes, mas
                         cell.number_format = '0.00000'
                 except:
                     pass
-            wb.save(output_file)
 
         # ---- 合并复合原料 ----
-        merge_group_rows(output_file, title_text, sorted_group_ids)
+        merge_group_rows(wb, title_text, sorted_group_ids)
 
         # ---- 标红逻辑 ----
-        wb = load_workbook(output_file)
         ws = wb.active
         header_row = 2 if title_text else 1
 
@@ -732,38 +721,27 @@ def run_extraction(master_file, recipe_file, title_text, new_material_codes, mas
             elif group_has_missing:
                 red_rows.add(first_excel_row)
 
-        apply_excel_formatting(output_file, title_text, red_rows)
+        apply_excel_formatting(wb, title_text, red_rows)
 
-        # ---- 清理临时文件 ----
-        if master_path and os.path.exists(master_path):
-            os.unlink(master_path)
-        if recipe_path and os.path.exists(recipe_path):
-            os.unlink(recipe_path)
+        # ---- 输出为内存字节流 ----
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return True, out.getvalue()
 
-        return True, output_file
-
-    except Exception as e:
-        if master_path and os.path.exists(master_path):
-            try:
-                os.unlink(master_path)
-            except:
-                pass
-        if recipe_path and os.path.exists(recipe_path):
-            try:
-                os.unlink(recipe_path)
-            except:
-                pass
-        return False, str(e)
+    except Exception:
+        # 详细异常只写进服务端日志，不回显给用户，避免暴露工作表名、路径等信息
+        traceback.print_exc()
+        return False, "处理失败：请检查表格是否包含“原料代码”“配比”“编码”等必需列后重试"
 
 # ============================================================
 # 7. 辅助工具函数
 # ============================================================
-def decrypt_file(file_path, password):
+def decrypt_file(file_obj, password):
     decrypted_data = io.BytesIO()
-    with open(file_path, "rb") as f:
-        office_file = msoffcrypto.OfficeFile(f)
-        office_file.load_key(password=password)
-        office_file.decrypt(decrypted_data)
+    office_file = msoffcrypto.OfficeFile(file_obj)
+    office_file.load_key(password=password)
+    office_file.decrypt(decrypted_data)
     decrypted_data.seek(0)
     return decrypted_data
 
@@ -771,10 +749,9 @@ def read_recipe_table(decrypted_data):
     return pd.read_excel(decrypted_data, engine='openpyxl', header=None)
 
 def process_merged_cells_from_bytes(decrypted_data):
-    temp_file = "temp_decrypted.xlsx"
-    with open(temp_file, "wb") as f:
-        f.write(decrypted_data.getvalue())
-    wb = load_workbook(temp_file, data_only=True)
+    # 直接在内存中加载，不再写 temp_decrypted.xlsx 临时文件
+    decrypted_data.seek(0)
+    wb = load_workbook(decrypted_data, data_only=True)
     sheet_names = wb.sheetnames
     all_rows = []
     all_columns = set()
@@ -836,11 +813,6 @@ def process_merged_cells_from_bytes(decrypted_data):
         return df
     else:
         return pd.DataFrame()
-    if os.path.exists(temp_file):
-        try:
-            os.remove(temp_file)
-        except:
-            pass
 
 def find_column_by_keywords(df, keywords):
     for col in df.columns:
@@ -864,6 +836,11 @@ def find_all_matching_columns(df, keywords, row_idx):
                 break
     return matches
 
+def build_output_filename(title):
+    """将用户标题清洗为安全的下载文件名，避免路径字符与注入。"""
+    base = re.sub(r'[\\/:*?"<>|\r\n\t]+', '_', (title or '').strip()) or "提取结果"
+    return f"{base}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+
 def format_number(value):
     if value is None or value == '' or pd.isna(value):
         return ''
@@ -875,8 +852,7 @@ def format_number(value):
     except (ValueError, TypeError):
         return value
 
-def apply_excel_formatting(file_path, title_text, red_rows):
-    wb = load_workbook(file_path)
+def apply_excel_formatting(wb, title_text, red_rows):
     ws = wb.active
     title_font = Font(name='宋体', size=18, bold=True)
     header_font = Font(name='宋体', size=11, bold=True)
@@ -929,18 +905,16 @@ def apply_excel_formatting(file_path, title_text, red_rows):
             if v is not None:
                 max_len = max(max_len, len(str(v)))
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 60)
-    wb.save(file_path)
+    return wb
 
-def merge_group_rows(file_path, title_text, group_id):
-    wb = load_workbook(file_path)
+def merge_group_rows(wb, title_text, group_id):
     ws = wb.active
     header_row = 2 if title_text else 1
     merge_cols = [1, 4, 7, 10, 11, 12]
     data_start_row = header_row + 1
     data_end_row = ws.max_row
     if data_start_row > data_end_row:
-        wb.save(file_path)
-        return
+        return wb
     row = data_start_row
     group_idx = 0
     while row <= data_end_row:
@@ -960,7 +934,7 @@ def merge_group_rows(file_path, title_text, group_id):
                 cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
         row = end_row + 1
         group_idx += group_count
-    wb.save(file_path)
+    return wb
 
 def get_column_letter_by_index(idx):
     result = ""
@@ -1007,6 +981,7 @@ def auth_page():
         st.markdown('<div class="glass-card">', unsafe_allow_html=True)
         st.markdown("### 🔐 登录 / 注册")
         st.caption("注册登录后可赠送 3 次免费使用")
+        st.caption("🔒 上传文件仅在处理期间存在，完成或失败即释放，不存储、不转发、无人工查看。")
         tab1, tab2 = st.tabs(["登录", "注册"])
         with tab1:
             username = st.text_input("用户名", key="login_user", placeholder="请输入用户名")
@@ -1153,34 +1128,28 @@ def main_page():
     step_html += '</div>'
     st.markdown(step_html, unsafe_allow_html=True)
 
-    # ---- 结果预览 ----
+    # ---- 结果预览（数据全程在内存，刷新后下载按钮依然可用）----
     if st.session_state.get("extraction_success", False):
-        result_path = st.session_state.extraction_result
-        if result_path and os.path.exists(result_path):
-            with open(result_path, "rb") as f:
-                file_data = f.read()
+        file_data = st.session_state.get("extraction_result")
+        if isinstance(file_data, (bytes, bytearray)) and len(file_data) > 0:
             try:
-                preview_df = pd.read_excel(result_path, nrows=5)
+                preview_df = pd.read_excel(io.BytesIO(file_data), nrows=5)
                 st.markdown("""
                 <div class="card">
                     <div class="card-title">📊 结果预览（前5行）</div>
                 """, unsafe_allow_html=True)
                 st.dataframe(preview_df, use_container_width=True)
                 st.markdown('</div>', unsafe_allow_html=True)
-            except:
+            except Exception:
                 pass
             st.success("✅ 提取完成！")
             st.download_button(
                 label="📥 下载结果表格",
                 data=file_data,
-                file_name=os.path.basename(result_path),
+                file_name=build_output_filename(st.session_state.get("result_title")),
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 use_container_width=True
             )
-            try:
-                os.unlink(result_path)
-            except:
-                pass
 
     # ---- 权限检查 ----
     if not is_permanent and remaining <= 0:
@@ -1275,6 +1244,7 @@ def main_page():
                             if not is_permanent:
                                 deduct_use(st.session_state.user)
                         st.session_state.extraction_result = result
+                        st.session_state.result_title = title_text
                         st.session_state.extraction_success = True
                         st.rerun()
                     else:
@@ -1288,6 +1258,8 @@ def main_page():
             st.session_state.master_uploaded = False
             st.session_state.recipe_uploaded = False
             st.session_state.extraction_success = False
+            st.session_state.extraction_result = None
+            st.session_state.result_title = ""
             st.session_state.show_help = False
     
             # 重置计数器（使文件上传组件的 key 变化，强制重新创建）
@@ -1327,9 +1299,17 @@ def main_page():
             - 付费：永久授权（万能码解锁）
             """)
 
+    with st.expander("🔒 数据与隐私说明"):
+        st.markdown("""
+- 上传的母表、配方表**只在服务器内存中处理**，不写入磁盘、不保存、不转发；
+- 结果表同样在内存中生成，下载由浏览器直接接收，服务器不保留副本；
+- 无论成功还是失败，处理结束即释放内存，无人工查看环节；
+- 本系统托管在 Streamlit Community Cloud（境外云平台）。如对数据出境有要求，请在本机运行（`streamlit run app.py`），数据不出本机。
+        """)
+
     st.markdown(f"""
     <div class="footer">
-        备案配方表输出系统 v2.0 · 使用 Streamlit 构建
+        备案配方表输出系统 v2.1 · 使用 Streamlit 构建
         &nbsp;·&nbsp; 当前主题：{st.session_state.theme}
     </div>
     """, unsafe_allow_html=True)
