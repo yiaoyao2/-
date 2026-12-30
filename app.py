@@ -6,6 +6,7 @@ import io
 import os
 import re
 import traceback
+import zipfile
 from datetime import datetime
 
 from openpyxl import load_workbook
@@ -24,7 +25,7 @@ st.set_page_config(
     initial_sidebar_state="collapsed",
 )
 
-APP_VERSION = "v2.3.2"
+APP_VERSION = "v2.4.0"
 
 # ============================================================
 # 2. 元素周期表主题（燕麦米 + 炭墨黑 + 森林墨绿）
@@ -739,7 +740,7 @@ def build_result_rows(master, code_ratio_map, code_short_name_map, nocode_record
     return results
 
 def assemble_result_df(results):
-    """按配比降序排列并生成原料序号；返回 (df, 分组号列表)。"""
+    """按配比降序排列并生成原料序号；返回 (df, 分组号列表, 序号→代码映射)。"""
     df = pd.DataFrame(results)
     df["_sort_key"] = pd.to_numeric(df["原料含量 (%)"], errors="coerce")
     df = df.sort_values(by=["_sort_key", "_group_id"], ascending=[False, True], na_position="last")
@@ -748,8 +749,12 @@ def assemble_result_df(results):
     seq_map = {gid: idx + 1 for idx, gid in enumerate(group_ids)}
     df["原料序号"] = df["_group_id"].map(seq_map)
     sorted_group_ids = df["_group_id"].tolist()
+    # 序号 → 原料代码（供原料资料库遍历生成输出文件，前缀与序号一一对应）
+    seq_code_map = {}
+    for _, r in df.iterrows():
+        seq_code_map[int(r["原料序号"])] = r["_code"]
     df = df.drop(columns=["_group_id", "_code"])
-    return df, sorted_group_ids
+    return df, sorted_group_ids, seq_code_map
 
 def write_formulas(ws, header_row, sorted_group_ids):
     col_map = {}
@@ -938,6 +943,63 @@ def format_sheet(ws, header_row, red_rows):
                 max_len = max(max_len, len(str(v)))
         ws.column_dimensions[col_letter].width = min(max(max_len + 4, 14), 60)
 
+def build_ingredient_lists(df_result):
+    """按实际含量递减拆分成分清单：主清单 / 微量成分（≤0.1%）/ 未收录原料。"""
+    groups = {}
+    for _, r in df_result.iterrows():
+        seq = r["原料序号"]
+        if seq in groups:
+            continue
+        name = str(r["标准中文名称"] or "").strip()
+        inci = str(r["INCI名称"] or "").strip()
+        raw = r["实际成分含量 (%)"]
+        try:
+            actual = float(raw) if raw not in (None, "") and not pd.isna(raw) else None
+        except (ValueError, TypeError):
+            actual = None
+        groups[seq] = {"name": name, "inci": inci, "actual": actual,
+                      "incomplete": (not name) or (not inci)}
+    complete = [g for g in groups.values() if not g["incomplete"]]
+    incomplete = [g for g in groups.values() if g["incomplete"]]
+    complete.sort(key=lambda g: (g["actual"] if g["actual"] is not None else -1.0), reverse=True)
+    main = [g for g in complete if g["actual"] is not None and g["actual"] > 0.1]
+    trace = [g for g in complete if g["actual"] is not None and g["actual"] <= 0.1]
+    no_actual = [g for g in complete if g["actual"] is None]  # 信息全但缺含量
+    return main, trace, no_actual, incomplete
+
+def append_ingredient_block(ws, df_result):
+    """在结果表下方追加成分清单：中文段 + 英文段，未收录原料置底标红。"""
+    main, trace, no_actual, incomplete = build_ingredient_lists(df_result)
+    max_col = ws.max_column
+    row = ws.max_row + 2
+
+    def line(text, red=False):
+        nonlocal row
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=max_col)
+        c = ws.cell(row, 1)
+        c.value = text
+        c.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        c.font = Font(name="宋体", size=11, color="9C0006" if red else "000000")
+        if red:
+            c.fill = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+        row += 1
+
+    cn_all = "、".join(g["name"] for g in main + no_actual)
+    cn_trace = "、".join(g["name"] for g in trace)
+    en_all = "、".join(g["inci"] for g in main + no_actual)
+    en_trace = "、".join(g["inci"] for g in trace)
+    if cn_all:
+        line("成分：" + cn_all)
+    if cn_trace:
+        line("其他微量成分：" + cn_trace)
+    if en_all:
+        line("成分（INCI）：" + en_all)
+    if en_trace:
+        line("其他微量成分：" + en_trace)
+    if incomplete:
+        names = "、".join((g["name"] or g["inci"] or "") for g in incomplete)
+        line("未收录原料（信息不全）：" + names, red=True)
+
 def style_workbook(df_result, title_text, sorted_group_ids):
     """在内存中完成标题行、公式、合并、标红与全部格式，返回 xlsx 字节流。"""
     buffer = io.BytesIO()
@@ -960,32 +1022,79 @@ def style_workbook(df_result, title_text, sorted_group_ids):
     merge_group_rows(ws, header_row, sorted_group_ids)
     red_rows = detect_red_rows(ws, header_row)
     format_sheet(ws, header_row, red_rows)
+    append_ingredient_block(ws, df_result)
 
     out = io.BytesIO()
     wb.save(out)
     out.seek(0)
     return out.getvalue()
 
-def run_extraction(master_file, recipe_file, title_text, new_material_codes, master_pwd, recipe_pwd):
+def build_material_zip(seq_code_map, material_lib_bytes, digit=3):
+    """按原料序号遍历资料库 zip，生成输出 zip：捕获的复制，未捕获输出占位文件。
+    资料库内文件/文件夹按原料代码命名；输出文件名前缀 = 原料序号，与结果表一一对应。"""
+    if not material_lib_bytes:
+        return None
+    lib = zipfile.ZipFile(io.BytesIO(material_lib_bytes))
+    names = lib.namelist()
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zo:
+        for seq in sorted(seq_code_map):
+            code = str(seq_code_map[seq]).strip()
+            prefix = f"{seq:0{digit}d}_{code}"
+            matched = []
+            for name in names:
+                base = name.rstrip("/").split("/")[-1]
+                base_no_ext = base.rsplit(".", 1)[0] if "." in base else base
+                if base_no_ext == code or name.rstrip("/") == code:
+                    matched.append(name)
+                elif name.startswith(code + "/"):
+                    matched.append(name)
+            if matched:
+                for name in matched:
+                    data = lib.read(name)
+                    if name.startswith(code + "/"):
+                        rel = name[len(code):].lstrip("/")
+                        zo.writestr(f"{prefix}/{rel}" if rel else prefix, data)
+                    else:
+                        base = name.split("/")[-1]
+                        ext = base.rsplit(".", 1)[1] if "." in base else ""
+                        zo.writestr(f"{prefix}.{ext}" if ext else prefix, data)
+            else:
+                zo.writestr(f"{prefix}.txt",
+                            f"未找到以 '{code}' 命名的原料资料文件，此文件为占位。\n"
+                            f"请检查原料代码是否正确或资料库中是否包含该文件。")
+    return out.getvalue()
+
+def run_extraction(master_file, recipe_file, title_text, new_material_codes,
+                   master_pwd, recipe_pwd, material_lib=None):
     """
-    返回: (success, 结果表字节流 或 错误提示)
-    母表、配方表、结果表全程在内存中处理，不写入磁盘。
+    返回: (success, 结果表字节流, 原料资料输出zip字节流或None, 错误提示)
+    母表、配方表、结果表、原料资料全程在内存中处理，不写入磁盘。
     """
     try:
         master, err = load_master(master_file, master_pwd)
         if master is None:
-            return False, err
+            return False, None, None, err
         recipe, err = load_recipe(recipe_file, recipe_pwd)
         if recipe is None:
-            return False, err
+            return False, None, None, err
         code_ratio_map, code_short_name_map, nocode_records = collect_ratios(recipe)
         results = build_result_rows(master, code_ratio_map, code_short_name_map,
                                     nocode_records, new_material_codes)
-        df_result, sorted_group_ids = assemble_result_df(results)
-        return True, style_workbook(df_result, title_text, sorted_group_ids)
+        df_result, sorted_group_ids, seq_code_map = assemble_result_df(results)
+        result_bytes = style_workbook(df_result, title_text, sorted_group_ids)
+        material_zip = None
+        if material_lib is not None:
+            try:
+                material_bytes = material_lib.read()
+                material_lib.seek(0)
+                material_zip = build_material_zip(seq_code_map, material_bytes)
+            except Exception:
+                material_zip = None
+        return True, result_bytes, material_zip, None
     except Exception:
         traceback.print_exc()
-        return False, "处理失败：请检查表格是否包含「原料代码」「配比」「编码」等必需列后重试"
+        return False, None, None, "处理失败：请检查表格是否包含「原料代码」「配比」「编码」等必需列后重试"
 
 # ============================================================
 # 9. 工具函数
@@ -1005,6 +1114,11 @@ def build_output_filename(title):
     """将用户标题清洗为安全的下载文件名，避免路径字符与注入。"""
     base = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", (title or "").strip()) or "提取结果"
     return f"{base}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+
+def build_material_filename(title):
+    """原料资料输出 zip 的文件名。"""
+    base = re.sub(r'[\\/:*?"<>|\r\n\t]+', "_", (title or "").strip()) or "提取结果"
+    return f"{base}_原料资料_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
 
 # ============================================================
 # 10. 登录页（品牌分栏）
@@ -1169,6 +1283,13 @@ def main_page():
             master_pwd = st.text_input("母表打开密码（如无则留空）", type="password", key="master_pwd")
         with colp2:
             recipe_pwd = st.text_input("配方表打开密码（如无则留空）", type="password", key="recipe_pwd")
+        st.markdown(
+            '<p class="drop-hint" style="text-align:left;">原料资料库（可选）：上传一个 zip 包，'
+            '里面按原料代码命名的文件/文件夹；程序按结果表原料序号遍历捕获，未捕获的生成占位文件，'
+            '输出同样打包成 zip 下载。</p>',
+            unsafe_allow_html=True,
+        )
+        material_lib = st.file_uploader("原料资料库 zip（可选）", type=["zip"], key="material_lib")
 
     # ---- 模块 02 · 设置参数 ----
     with st.container(border=True, key="mod_params"):
@@ -1202,9 +1323,10 @@ def main_page():
                     st.error("请先上传母表与配方表")
                 else:
                     with st.spinner("正在处理，请稍候…"):
-                        success, result = run_extraction(
+                        success, result, material_zip, err = run_extraction(
                             master_file, recipe_file, title_text,
                             new_material_codes, master_pwd, recipe_pwd,
+                            material_lib,
                         )
                     if success:
                         if is_guest:
@@ -1214,6 +1336,7 @@ def main_page():
                         elif not is_permanent:
                             deduct_use(st.session_state.user)
                         st.session_state.extraction_result = result
+                        st.session_state.material_zip = material_zip
                         st.session_state.result_title = title_text
                         st.session_state.extraction_success = True
                         st.rerun()
@@ -1228,6 +1351,7 @@ def main_page():
                 st.session_state.recipe_uploaded = False
                 st.session_state.extraction_success = False
                 st.session_state.extraction_result = None
+                st.session_state.material_zip = None
                 st.session_state.result_title = ""
                 st.session_state.show_help = False
                 st.session_state.reset_counter = st.session_state.get("reset_counter", 0) + 1
@@ -1240,6 +1364,7 @@ def main_page():
     # ---- 处理结果 ----
     if st.session_state.get("extraction_success", False):
         file_data = st.session_state.get("extraction_result")
+        material_zip = st.session_state.get("material_zip")
         if isinstance(file_data, (bytes, bytearray)) and len(file_data) > 0:
             with st.container(border=True, key="mod_result"):
                 st.markdown(
@@ -1260,6 +1385,19 @@ def main_page():
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     use_container_width=True,
                 )
+                if material_zip:
+                    st.markdown(
+                        '<p class="drop-hint" style="text-align:left;">'
+                        '原料资料输出（按原料序号命名，未捕获已生成占位文件）：</p>',
+                        unsafe_allow_html=True,
+                    )
+                    st.download_button(
+                        label="下载原料资料 .zip",
+                        data=material_zip,
+                        file_name=build_material_filename(st.session_state.get("result_title")),
+                        mime="application/zip",
+                        use_container_width=True,
+                    )
 
     # ---- 权限检查 ----
     if not is_permanent and remaining <= 0:
